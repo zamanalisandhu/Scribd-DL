@@ -4,6 +4,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.PDFTextStripper;
+import com.scribddl.util.MojibakeFixer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -66,7 +67,26 @@ public class HeadlessBrowserService {
         }
     }
 
+    /**
+     * Renders the HTML to PDF with headless Chrome. If the rendered text comes out as mojibake
+     * (wrong encoding), it automatically re-renders once from a pure-ASCII copy of the HTML in which
+     * every non-ASCII character is a numeric character reference, so encoding detection cannot fail.
+     */
     public byte[] renderHtmlToPdf(String htmlContent, String docId, int expectedPageCount) {
+        boolean[] mojibake = new boolean[1];
+        byte[] pdf = renderOnce(htmlContent, docId, expectedPageCount, mojibake);
+        if (pdf == null && mojibake[0]) {
+            log.warn("Mojibake detected in rendered PDF for doc {}; auto-retrying with ASCII-safe HTML", docId);
+            mojibake[0] = false;
+            pdf = renderOnce(MojibakeFixer.toAsciiSafeHtml(htmlContent), docId + "_ascii", expectedPageCount, mojibake);
+            if (pdf == null && mojibake[0]) {
+                log.warn("Mojibake persisted after ASCII-safe retry for doc {}; falling back to image assembly", docId);
+            }
+        }
+        return pdf;
+    }
+
+    private byte[] renderOnce(String htmlContent, String docId, int expectedPageCount, boolean[] mojibakeDetected) {
         if (browserPath == null) {
             return null;
         }
@@ -193,6 +213,15 @@ public class HeadlessBrowserService {
 
                     if (!hasContent) {
                         lastExecutionLog = "BLANK_PDF: Doc " + docId + " rendered blank PDF without text or images. Chrome logs: " + logOutput;
+                        log.warn(lastExecutionLog);
+                        return null;
+                    }
+
+                    // Validation: encoding. Garbled text means Chrome decoded the page with the wrong charset.
+                    if (MojibakeFixer.looksLikeMojibake(fullText)) {
+                        mojibakeDetected[0] = true;
+                        lastExecutionLog = "MOJIBAKE: Doc " + docId + " rendered garbled text (ratio="
+                                + String.format("%.2f", MojibakeFixer.mojibakeRatio(fullText)) + ")";
                         log.warn(lastExecutionLog);
                         return null;
                     }

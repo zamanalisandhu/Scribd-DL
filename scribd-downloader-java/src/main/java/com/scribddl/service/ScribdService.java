@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scribddl.model.DocInfo;
 import com.scribddl.model.PageItem;
 import com.scribddl.model.ProgressInfo;
+import com.scribddl.util.MojibakeFixer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.multipdf.PDFMergerUtility;
@@ -109,7 +110,7 @@ public class ScribdService {
             HttpRequest req = buildRequest(oembedUrl, effectiveCookie, Duration.ofSeconds(8));
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() == 200) {
-                JsonNode root = objectMapper.readTree(resp.body());
+                JsonNode root = objectMapper.readTree(MojibakeFixer.fix(resp.body()));
                 if (root.has("title")) title = root.get("title").asText(title);
                 if (root.has("author_name")) authorName = root.get("author_name").asText(authorName);
                 if (root.has("thumbnail_url")) thumbnailUrl = root.get("thumbnail_url").asText("");
@@ -139,7 +140,7 @@ public class ScribdService {
                 HttpRequest req = buildRequest(fetchUrl, effectiveCookie, Duration.ofSeconds(10));
                 HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() != 200) continue;
-                String html = resp.body();
+                String html = MojibakeFixer.fix(resp.body());
 
                 // Extract asset keys
                 Matcher mAsset = Pattern.compile("html\\.scribd(?:assets)?\\.com/([a-zA-Z0-9]+)/").matcher(html);
@@ -251,9 +252,9 @@ public class ScribdService {
         DocInfo info = new DocInfo();
         info.setSuccess(true);
         info.setDocId(docId);
-        info.setTitle(title);
+        info.setTitle(MojibakeFixer.fix(title));
         info.setSafeTitle(safeTitle);
-        info.setAuthor(authorName);
+        info.setAuthor(MojibakeFixer.fix(authorName));
         info.setThumbnailUrl(thumbnailUrl);
         info.setPageCount(Math.max(1, totalPageCount));
         info.setPageImages(pageItems);
@@ -300,6 +301,22 @@ public class ScribdService {
                         log.info("Invalidating stale/blank-text cached PDF for doc {}", docId);
                         validCache = false;
                         cachedFile.delete();
+                    } else if (MojibakeFixer.looksLikeMojibake(txt)) {
+                        log.info("Invalidating cached PDF with garbled (mojibake) text for doc {}", docId);
+                        validCache = false;
+                        cachedFile.delete();
+                    }
+                } catch (Exception e) {
+                    validCache = false;
+                    cachedFile.delete();
+                }
+            } else if ("txt".equals(fmt) || "docx".equals(fmt)) {
+                try {
+                    String txt = Files.readString(cachedFile.toPath(), StandardCharsets.UTF_8);
+                    if (MojibakeFixer.looksLikeMojibake(txt)) {
+                        log.info("Invalidating cached {} with garbled (mojibake) text for doc {}", fmt, docId);
+                        validCache = false;
+                        cachedFile.delete();
                     }
                 } catch (Exception e) {
                     validCache = false;
@@ -340,7 +357,7 @@ public class ScribdService {
             for (String line : docInfo.getExtractedLines()) {
                 sb.append(line).append("\n");
             }
-            Files.writeString(cachedFile.toPath(), "\uFEFF" + sb.toString(), StandardCharsets.UTF_8);
+            Files.writeString(cachedFile.toPath(), "\uFEFF" + MojibakeFixer.fix(sb.toString()), StandardCharsets.UTF_8);
             updateProgress(docId, "complete", pageCount, pageCount, 100, "TXT document ready!");
             return cachedFile;
         }
@@ -363,7 +380,7 @@ public class ScribdService {
                     "<p><strong>Author:</strong> " + docInfo.getAuthor() + " | <strong>Pages:</strong> " + pageCount + "</p>\n<hr>\n" +
                     bodyHtml +
                     "</body></html>";
-            Files.writeString(cachedFile.toPath(), "\uFEFF" + docxXml, StandardCharsets.UTF_8);
+            Files.writeString(cachedFile.toPath(), "\uFEFF" + MojibakeFixer.fix(docxXml), StandardCharsets.UTF_8);
             updateProgress(docId, "complete", pageCount, pageCount, 100, "Word document ready!");
             return cachedFile;
         }
@@ -697,7 +714,7 @@ public class ScribdService {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() != 200) return null;
 
-            String rawHtml = resp.body();
+            String rawHtml = MojibakeFixer.fix(resp.body());
             if (!rawHtml.contains("outer_page") && !rawHtml.contains("document_scroller")) {
                 return null;
             }
@@ -965,7 +982,7 @@ public class ScribdService {
                                         if (cbMatcher.find()) {
                                             JsonNode arr = objectMapper.readTree(cbMatcher.group(1));
                                             if (arr.isArray() && arr.size() > 0) {
-                                                String content = arr.get(0).asText();
+                                                String content = MojibakeFixer.fix(arr.get(0).asText());
                                                 content = content.replaceAll("orig=[\"']http://", "src=\"https://")
                                                                  .replaceAll("orig=[\"']https://", "src=\"https://")
                                                                  .replaceAll("orig=[\"']//", "src=\"https://")
