@@ -79,7 +79,14 @@ public class HeadlessBrowserService {
             tempPdf = Files.createTempFile("scribd_" + docId + "_raw_", ".pdf");
             tempProfile = Files.createTempDirectory("chrome_profile_");
 
-            Files.writeString(tempHtml, htmlContent, StandardCharsets.UTF_8);
+            // Leading BOM forces Chrome to decode as UTF-8 even when the page has no <meta charset>;
+            // without it Chrome may sniff windows-1252 and turn non-Latin text (e.g. Hindi) into mojibake.
+            Files.writeString(tempHtml, "﻿" + htmlContent, StandardCharsets.UTF_8);
+            String debugDir = System.getProperty("scribd.debug.htmlDir");
+            if (debugDir != null && !debugDir.isBlank()) {
+                Files.createDirectories(Path.of(debugDir));
+                Files.writeString(Path.of(debugDir, docId + ".html"), htmlContent, StandardCharsets.UTF_8);
+            }
 
             String fileUrl = tempHtml.toUri().toString();
 

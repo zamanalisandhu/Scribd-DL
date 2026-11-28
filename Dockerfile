@@ -32,5 +32,5 @@ RUN mkdir -p cache
 
 COPY --from=build /app/target/scribd-downloader-*.jar app.jar
 
-# Limit Java memory to ~56MB heap with SerialGC so that Chrome has 380MB+ headroom within Render 512MB RAM
-ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-Xms16m", "-Xmx56m", "-XX:+UseSerialGC", "-XX:MaxMetaspaceSize=40m", "-Xss384k", "-jar", "app.jar"]
+# Limit Java memory to 96MB heap + 64MB metaspace so that Spring Boot boots cleanly and Chrome has 350MB+ headroom within Render 512MB RAM
+ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-Xms32m", "-Xmx96m", "-XX:+UseSerialGC", "-XX:MaxMetaspaceSize=64m", "-jar", "app.jar"]

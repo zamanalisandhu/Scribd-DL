@@ -6,6 +6,8 @@ import com.scribddl.model.DocInfo;
 import com.scribddl.model.PageItem;
 import com.scribddl.model.ProgressInfo;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.IOUtils;
+import org.apache.pdfbox.multipdf.PDFMergerUtility;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -32,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -370,7 +373,7 @@ public class ScribdService {
             updateProgress(docId, "rendering", 0, pageCount, 10, "Preparing 1:1 vector layout (" + pageCount + " pages)...");
             EmbedDocumentSession session = prepareEmbedSession(docId, effectiveCookie, docInfo.getAssetKey(), pageCount);
             if (session != null) {
-                int chunkSize = (pageCount > 50) ? 10 : 20;
+                int chunkSize = (pageCount > 60) ? 6 : 8;
                 int totalChunks = (int) Math.ceil((double) pageCount / chunkSize);
                 List<File> tempChunkPdfs = new ArrayList<>();
                 boolean allSucceeded = true;
@@ -406,17 +409,20 @@ public class ScribdService {
                 }
 
                 if (allSucceeded && !tempChunkPdfs.isEmpty()) {
-                    try (PDDocument mergedDoc = new PDDocument()) {
-                        for (File chunkFile : tempChunkPdfs) {
-                            try (PDDocument partDoc = Loader.loadPDF(chunkFile)) {
-                                for (PDPage p : partDoc.getPages()) {
-                                    mergedDoc.importPage(p);
-                                }
-                            } finally {
-                                try { chunkFile.delete(); } catch (Exception ignored) {}
+                    try {
+                        // NOTE: importPage() keeps lazy references to the source document's streams, so closing
+                        // each chunk before save() produced corrupted fonts/images. Use PDFMergerUtility instead,
+                        // which fully copies every chunk, buffered via temp files to keep heap usage low.
+                        if (tempChunkPdfs.size() == 1) {
+                            Files.copy(tempChunkPdfs.get(0).toPath(), cachedFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        } else {
+                            PDFMergerUtility merger = new PDFMergerUtility();
+                            for (File chunkFile : tempChunkPdfs) {
+                                merger.addSource(chunkFile);
                             }
+                            merger.setDestinationFileName(cachedFile.getAbsolutePath());
+                            merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache());
                         }
-                        mergedDoc.save(cachedFile);
                         updateProgress(docId, "complete", pageCount, pageCount, 100, "Complete " + pageCount + "-page vector PDF ready!");
                         return cachedFile;
                     } catch (Exception e) {
@@ -691,33 +697,35 @@ public class ScribdService {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() != 200) return null;
 
-            String html = resp.body();
-            if (!html.contains("outer_page") && !html.contains("document_scroller")) {
+            String rawHtml = resp.body();
+            if (!rawHtml.contains("outer_page") && !rawHtml.contains("document_scroller")) {
                 return null;
             }
 
-            // Discover assetKey
+            // Discover assetKey from rawHtml
             String assetKey = initialAssetKey;
             if (assetKey == null || assetKey.isBlank()) {
-                Matcher mAk = Pattern.compile("html\\.scribd(?:assets)?\\.com/([a-zA-Z0-9]+)/").matcher(html);
+                Matcher mAk = Pattern.compile("html\\.scribd(?:assets)?\\.com/([a-zA-Z0-9]+)/").matcher(rawHtml);
                 if (mAk.find()) {
                     assetKey = mAk.group(1);
                 }
             }
 
-            // Map all lazy-loaded JSONP page chunks (pageNum -> hash)
+            // Map all lazy-loaded JSONP page chunks (pageNum -> hash) from rawHtml BEFORE stripping any script tags!
             Map<Integer, String> jsonpMap = new HashMap<>();
-            Matcher mJsonp = Pattern.compile("pages/(\\d+)-([a-zA-Z0-9]+)\\.jsonp").matcher(html);
+            Matcher mJsonp = Pattern.compile("pages/(\\d+)-([a-zA-Z0-9]+)\\.jsonp").matcher(rawHtml);
             while (mJsonp.find()) {
                 jsonpMap.put(Integer.parseInt(mJsonp.group(1)), mJsonp.group(2));
             }
+            log.info("Prepared embed session for doc {}: found {} jsonp pages, assetKey: {}", docId, jsonpMap.size(), assetKey);
 
             // Inlined Cover image on page 1 as base64 (fast substring scan, zero regex backtracking)
             String coverBase64 = null;
-            int p1Idx = html.indexOf("outer_page_1");
+            String p1Snippet = null;
+            int p1Idx = rawHtml.indexOf("outer_page_1");
             if (p1Idx != -1) {
-                int p1End = html.indexOf("outer_page_2", p1Idx);
-                String p1Snippet = (p1End != -1) ? html.substring(p1Idx, p1End) : html.substring(p1Idx, Math.min(html.length(), p1Idx + 4000));
+                int p1End = rawHtml.indexOf("outer_page_2", p1Idx);
+                p1Snippet = (p1End != -1) ? rawHtml.substring(p1Idx, p1End) : rawHtml.substring(p1Idx, Math.min(rawHtml.length(), p1Idx + 4000));
                 Matcher mCover = Pattern.compile("orig=[\"'](https?://[^\"']+)[\"']").matcher(p1Snippet);
                 if (mCover.find()) {
                     String coverUrl = mCover.group(1).replace("http://html.scribd.com", "https://html.scribdassets.com");
@@ -725,18 +733,29 @@ public class ScribdService {
                         HttpRequest creq = buildRequest(coverUrl, cookie, Duration.ofSeconds(6));
                         HttpResponse<byte[]> cresp = httpClient.send(creq, HttpResponse.BodyHandlers.ofByteArray());
                         if (cresp.statusCode() == 200) {
-                            coverBase64 = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(cresp.body());
+                            coverBase64 = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(maybeGunzip(cresp.body()));
                         }
                     } catch (Exception ignored) {}
                 }
             }
 
-            // Discover and declare only the embedded Scribd fonts actually used in the document
+            // Discover and declare only the embedded Scribd fonts actually used in the document (from rawHtml)
             Set<Integer> allFontIds = new TreeSet<>();
-            Matcher ffMatcher = Pattern.compile("\\bff(\\d+)\\b").matcher(html);
+            Matcher ffMatcher = Pattern.compile("\\bff(\\d+)\\b").matcher(rawHtml);
             while (ffMatcher.find()) {
                 allFontIds.add(Integer.parseInt(ffMatcher.group(1)));
             }
+
+            // Universal cleanup of external assets for clean page shells and head
+            String html = rawHtml;
+            html = html.replaceAll("<script[\\s\\S]*?</script>", "");
+            html = html.replaceAll("<iframe[\\s\\S]*?</iframe>", "");
+            html = html.replaceAll("<iframe[^>]*>", "");
+            html = html.replaceAll("<noscript[\\s\\S]*?</noscript>", "");
+            html = html.replaceAll("<link[^>]*>", "");
+            html = html.replaceAll("<meta[^>]*>", "");
+            html = html.replaceAll("opacity:\\s*0\\.01", "opacity: 1");
+            html = html.replaceAll("opacity:0\\.01", "opacity: 1");
 
             StringBuilder fontCss = new StringBuilder();
             if (assetKey != null && !allFontIds.isEmpty()) {
@@ -756,7 +775,8 @@ public class ScribdService {
                                 HttpRequest freq = buildRequest(fontUrl, cookie, Duration.ofSeconds(6));
                                 HttpResponse<byte[]> fresp = httpClient.send(freq, HttpResponse.BodyHandlers.ofByteArray());
                                 if (fresp.statusCode() == 200) {
-                                    String b64 = Base64.getEncoder().encodeToString(fresp.body());
+                                    // Scribd serves fonts gzip-compressed and HttpClient does not auto-decompress.
+                                    String b64 = Base64.getEncoder().encodeToString(maybeGunzip(fresp.body()));
                                     fontBase64Map.put(fid, b64);
                                     fontBase64Cache.put(cacheKey, b64);
                                 }
@@ -783,22 +803,11 @@ public class ScribdService {
                 }
             }
 
-            // Universal cleanup of external assets so Chrome renders 100% offline
-            html = html.replaceAll("<script[\\s\\S]*?</script>", "");
-            html = html.replaceAll("<iframe[\\s\\S]*?</iframe>", "");
-            html = html.replaceAll("<iframe[^>]*>", "");
-            html = html.replaceAll("<noscript[\\s\\S]*?</noscript>", "");
-            html = html.replaceAll("<link[^>]*>", "");
-            html = html.replaceAll("<meta[^>]*>", "");
-            html = html.replaceAll("opacity:\\s*0\\.01", "opacity: 1");
-            html = html.replaceAll("opacity:0\\.01", "opacity: 1");
 
             // Auto-detect native document dimensions
             int nativeW = 902;
             int nativeH = 1167;
-            if (p1Idx != -1) {
-                int p1End = html.indexOf("outer_page_2", p1Idx);
-                String p1Snippet = (p1End != -1) ? html.substring(p1Idx, p1End) : html.substring(p1Idx, Math.min(html.length(), p1Idx + 4000));
+            if (p1Snippet != null) {
                 Matcher dimMatcher = Pattern.compile("width:\\s*(\\d+)px;\\s*height:\\s*(\\d+)px").matcher(p1Snippet);
                 if (dimMatcher.find()) {
                     nativeW = Integer.parseInt(dimMatcher.group(1));
@@ -897,6 +906,8 @@ public class ScribdService {
             } else {
                 headPart = printRules + headPart;
             }
+            // All <meta> tags were stripped above (including charset); re-declare UTF-8 at the top of <head>.
+            headPart = headPart.replaceFirst("(?i)<head(\\s[^>]*)?>", "<head$1><meta charset=\"utf-8\">");
             String footPart = "\n</div></div></div></div></body></html>";
 
             Map<Integer, String> pageShells = new HashMap<>();
@@ -909,8 +920,8 @@ public class ScribdService {
             for (int i = 0; i < blockIndices.size(); i++) {
                 int pn = blockIndices.get(i)[0];
                 int startIdx = blockIndices.get(i)[1];
-                int endIdx = (i + 1 < blockIndices.size()) ? blockIndices.get(i + 1)[1] : html.lastIndexOf("</div>");
-                if (endIdx > startIdx) {
+                int endIdx = (i + 1 < blockIndices.size()) ? blockIndices.get(i + 1)[1] : html.length();
+                if (endIdx > startIdx && endIdx <= html.length()) {
                     pageShells.put(pn, html.substring(startIdx, endIdx));
                 }
             }
@@ -954,10 +965,17 @@ public class ScribdService {
                                         if (cbMatcher.find()) {
                                             JsonNode arr = objectMapper.readTree(cbMatcher.group(1));
                                             if (arr.isArray() && arr.size() > 0) {
-                                                chunkJsonps.put(pageNum, arr.get(0).asText());
+                                                String content = arr.get(0).asText();
+                                                content = content.replaceAll("orig=[\"']http://", "src=\"https://")
+                                                                 .replaceAll("orig=[\"']https://", "src=\"https://")
+                                                                 .replaceAll("orig=[\"']//", "src=\"https://")
+                                                                 .replace("html.scribd.com", "html.scribdassets.com");
+                                                chunkJsonps.put(pageNum, content);
                                                 return;
                                             }
                                         }
+                                    } else {
+                                        log.warn("JSONP fetch page {} returned HTTP {}", pageNum, jresp.statusCode());
                                     }
                                 } catch (Exception ignored) {}
                             }
@@ -977,12 +995,19 @@ public class ScribdService {
                 if (shell != null) {
                     if (p == 1 && session.coverBase64 != null) {
                         shell = shell.replaceFirst("orig=[\"'][^\"']+[\"']", "src=\"" + session.coverBase64 + "\"");
-                    } else if (chunkJsonps.containsKey(p)) {
+                    }
+                    if (chunkJsonps.containsKey(p)) {
                         int tagEnd = shell.indexOf(">");
                         if (tagEnd != -1) {
                             shell = shell.substring(0, tagEnd + 1) + "\n" + chunkJsonps.get(p) + "\n" + shell.substring(tagEnd + 1);
                         }
                     }
+                    // Pages inlined in the embed HTML (not lazy JSONP) still carry their images in orig="..."
+                    // which Scribd's (stripped) JS would normally swap into src. Do it here so backgrounds render.
+                    shell = shell.replaceAll("orig=[\"']http://", "src=\"https://")
+                                 .replaceAll("orig=[\"']https://", "src=\"https://")
+                                 .replaceAll("orig=[\"']//", "src=\"https://")
+                                 .replace("html.scribd.com", "html.scribdassets.com");
                     chunkBody.append(shell).append("\n");
                 }
             }
@@ -994,11 +1019,24 @@ public class ScribdService {
         }
     }
 
+    /** Decompresses the body when it starts with the gzip magic bytes; otherwise returns it unchanged. */
+    private static byte[] maybeGunzip(byte[] raw) {
+        if (raw != null && raw.length > 2 && (raw[0] & 0xFF) == 0x1f && (raw[1] & 0xFF) == 0x8b) {
+            try (GZIPInputStream gz = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+                return gz.readAllBytes();
+            } catch (IOException e) {
+                log.warn("Failed to gunzip response body: {}", e.getMessage());
+            }
+        }
+        return raw;
+    }
+
     private HttpRequest buildRequest(String url, String cookie, Duration timeout) {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .header("User-Agent", DEFAULT_USER_AGENT)
                 .header("Accept", "*/*")
+                .header("Referer", "https://www.scribd.com/")
                 .timeout(timeout);
 
         if (cookie != null && !cookie.isBlank()) {
