@@ -9,6 +9,7 @@ import com.scribddl.util.MojibakeFixer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.multipdf.PDFMergerUtility;
+import org.apache.pdfbox.pdfwriter.compress.CompressParameters;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -438,7 +439,9 @@ public class ScribdService {
                                 merger.addSource(chunkFile);
                             }
                             merger.setDestinationFileName(cachedFile.getAbsolutePath());
-                            merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache());
+                            // NO_COMPRESSION disables only object-stream packing; page content stays compressed.
+                            // PDFBox 3.0.2's object-stream pool is O(n^2) and hangs for minutes on 150+ page merges.
+                            merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache(), CompressParameters.NO_COMPRESSION);
                         }
                         updateProgress(docId, "complete", pageCount, pageCount, 100, "Complete " + pageCount + "-page vector PDF ready!");
                         return cachedFile;
