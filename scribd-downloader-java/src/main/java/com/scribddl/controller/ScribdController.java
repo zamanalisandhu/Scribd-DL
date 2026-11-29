@@ -80,15 +80,15 @@ public class ScribdController {
             @RequestParam("url") String url,
             @RequestParam(value = "cookie", required = false) String cookie) {
         if (url == null || url.isBlank()) {
-            return ResponseEntity.badRequest().body("{\"error\": \"Missing url parameter\"}");
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Missing url parameter"));
         }
 
         try {
             DocInfo info = scribdService.extractDocInfo(url.trim(), cookie);
             return ResponseEntity.ok(info);
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body("{\"error\": \"" + e.getMessage().replace("\"", "\\\"") + "\"}");
+            String msg = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("success", false, "error", msg));
         }
     }
 
@@ -129,7 +129,7 @@ public class ScribdController {
             if ("pdf".equals(fmt)) {
                 mediaType = MediaType.APPLICATION_PDF;
             } else if ("docx".equals(fmt)) {
-                mediaType = MediaType.parseMediaType("application/vnd.ms-word");
+                mediaType = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
             } else {
                 mediaType = MediaType.TEXT_PLAIN;
             }

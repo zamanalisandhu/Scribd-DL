@@ -1,5 +1,6 @@
 package com.scribddl.service;
 
+import com.scribddl.util.DocxWriter;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -28,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -383,11 +385,16 @@ public class BrandingService {
     }
 
     private void brandDoc(File file) throws IOException {
-        byte[] head = new byte[2];
-        try (var in = Files.newInputStream(file.toPath())) {
-            if (in.read(head) == 2 && head[0] == 'P' && head[1] == 'K') {
-                return; // a real .docx (zip) from a direct Scribd download: leave untouched
-            }
+        if (DocxWriter.isZip(file)) {
+            // Real Word file: add a branded line at the top and a thank-you note at the end.
+            DocxWriter.injectParagraphs(file, "branded_" + name.replaceAll("[^A-Za-z0-9]", ""),
+                    List.of(new DocxWriter.Para("Downloaded from " + name + " - " + tagline + "  |  " + url,
+                            false, 18, "2563EB", false)),
+                    List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
+                                    true, 22, "0F172A", true),
+                            new DocxWriter.Para("Find more free books & documents at " + url,
+                                    false, 20, "2563EB", true)));
+            return;
         }
         String content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
         String marker = "<!-- branded-by:" + name + " -->";

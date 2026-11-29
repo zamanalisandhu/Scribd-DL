@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scribddl.model.DocInfo;
 import com.scribddl.model.PageItem;
 import com.scribddl.model.ProgressInfo;
+import com.scribddl.util.DocxWriter;
 import com.scribddl.util.MojibakeFixer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
@@ -106,6 +107,7 @@ public class ScribdService {
         String title = "Scribd_Document_" + docId;
         String authorName = "Scribd Author";
         String thumbnailUrl = "";
+        boolean oembedFound = false;
 
         // 1. Fetch oEmbed metadata
         try {
@@ -113,6 +115,7 @@ public class ScribdService {
             HttpRequest req = buildRequest(oembedUrl, effectiveCookie, Duration.ofSeconds(8));
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() == 200) {
+                oembedFound = true;
                 JsonNode root = objectMapper.readTree(MojibakeFixer.fix(resp.body()));
                 if (root.has("title")) title = root.get("title").asText(title);
                 if (root.has("author_name")) authorName = root.get("author_name").asText(authorName);
@@ -242,6 +245,11 @@ public class ScribdService {
         }
         totalPageCount = Math.max(totalPageCount, pageItems.size());
 
+        if (!oembedFound && assetKeys.isEmpty() && pagesDict.isEmpty() && extractedLines.isEmpty()) {
+            // Nothing on Scribd answered for this ID: it does not exist, was removed, or is private.
+            throw new IllegalStateException("Document not found or private (404)");
+        }
+
         String safeTitle = title.replaceAll("[^a-zA-Z0-9_\\-\\.]", "_").trim();
         if (safeTitle.isEmpty()) {
             safeTitle = "Document_" + docId;
@@ -339,11 +347,23 @@ public class ScribdService {
                     validCache = false;
                     cachedFile.delete();
                 }
-            } else if ("txt".equals(fmt) || "docx".equals(fmt)) {
+            } else if ("docx".equals(fmt)) {
+                // Older versions saved HTML with a .docx name; Word rejects those, so rebuild them as real .docx.
+                if (!DocxWriter.isZip(cachedFile)) {
+                    log.info("Invalidating legacy HTML .docx cache for doc {}", docId);
+                    validCache = false;
+                    cachedFile.delete();
+                }
+            } else if ("txt".equals(fmt)) {
                 try {
                     String txt = Files.readString(cachedFile.toPath(), StandardCharsets.UTF_8);
                     if (MojibakeFixer.looksLikeMojibake(txt)) {
                         log.info("Invalidating cached {} with garbled (mojibake) text for doc {}", fmt, docId);
+                        validCache = false;
+                        cachedFile.delete();
+                    } else if (!txt.contains("----- Page ")) {
+                        // Older versions only kept the first 50 lines; rebuild with the full text.
+                        log.info("Invalidating legacy partial TXT cache for doc {}", docId);
                         validCache = false;
                         cachedFile.delete();
                     }
@@ -377,40 +397,25 @@ public class ScribdService {
             }
         }
 
-        // 2. TXT Format
-        if ("txt".equals(fmt)) {
-            StringBuilder sb = new StringBuilder();
-            sb.append(title).append("\nAuthor: ").append(docInfo.getAuthor())
-                    .append("\nID: ").append(docId)
-                    .append("\nPages: ").append(pageCount).append("\n\n");
-            for (String line : docInfo.getExtractedLines()) {
-                sb.append(line).append("\n");
-            }
-            Files.writeString(cachedFile.toPath(), "\uFEFF" + MojibakeFixer.fix(sb.toString()), StandardCharsets.UTF_8);
-            updateProgress(docId, "complete", pageCount, pageCount, 100, "TXT document ready!");
-            return cachedFile;
-        }
-
-        // 3. DOCX Format (Word XML)
-        if ("docx".equals(fmt)) {
-            StringBuilder bodyHtml = new StringBuilder();
-            List<List<String>> perPageText = docInfo.getPerPageText();
-            for (int i = 0; i < perPageText.size(); i++) {
-                bodyHtml.append("<h3>Page ").append(i + 1).append("</h3>\n");
-                for (String line : perPageText.get(i)) {
-                    bodyHtml.append("<p>").append(line).append("</p>\n");
+        // 2/3. TXT and DOCX: full text of every page (from the embed text layers), written as real files
+        if ("txt".equals(fmt) || "docx".equals(fmt)) {
+            List<List<String>> pages = extractFullText(docId, effectiveCookie, docInfo);
+            String author = docInfo.getAuthor();
+            List<String> meta = List.of("Author: " + author, "Pages: " + pageCount, "Scribd ID: " + docId);
+            if ("txt".equals(fmt)) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(title).append('\n');
+                for (String m : meta) sb.append(m).append('\n');
+                for (int i = 0; i < pages.size(); i++) {
+                    sb.append("\n----- Page ").append(i + 1).append(" -----\n\n");
+                    for (String line : pages.get(i)) sb.append(line).append('\n');
                 }
+                Files.writeString(cachedFile.toPath(), "﻿" + MojibakeFixer.fix(sb.toString()), StandardCharsets.UTF_8);
+                updateProgress(docId, "complete", pageCount, pageCount, 100, "TXT document ready!");
+            } else {
+                DocxWriter.write(cachedFile, MojibakeFixer.fix(title), MojibakeFixer.fix(author), meta, pages);
+                updateProgress(docId, "complete", pageCount, pageCount, 100, "Word document ready!");
             }
-            String docxXml = "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>\n" +
-                    "<head><meta charset='utf-8'><title>" + title + "</title>\n" +
-                    "<style>body{font-family:Calibri,sans-serif;font-size:11pt;line-height:1.5;margin:1in;} h1{color:#1e40af;}</style>\n" +
-                    "</head>\n<body>\n" +
-                    "<h1>" + title + "</h1>\n" +
-                    "<p><strong>Author:</strong> " + docInfo.getAuthor() + " | <strong>Pages:</strong> " + pageCount + "</p>\n<hr>\n" +
-                    bodyHtml +
-                    "</body></html>";
-            Files.writeString(cachedFile.toPath(), "\uFEFF" + MojibakeFixer.fix(docxXml), StandardCharsets.UTF_8);
-            updateProgress(docId, "complete", pageCount, pageCount, 100, "Word document ready!");
             return cachedFile;
         }
 
@@ -979,6 +984,78 @@ public class ScribdService {
             log.warn("Failed to prepare embed session for doc {}: {}", docId, e.getMessage());
             return null;
         }
+    }
+
+    private static final Pattern STYLE_TOP = Pattern.compile("top:\\s*(-?\\d+)px");
+    private static final Pattern STYLE_LEFT = Pattern.compile("left:\\s*(-?\\d+)px");
+
+    /**
+     * Extracts the text of every page from Scribd's embed text layers (including lazily loaded JSONP pages),
+     * grouping positioned text runs that share a baseline into lines. Falls back to the partial text found
+     * during metadata extraction if the embed session cannot be prepared.
+     */
+    private List<List<String>> extractFullText(String docId, String cookie, DocInfo docInfo) {
+        int pageCount = Math.max(1, docInfo.getPageCount());
+        List<List<String>> fallback = docInfo.getPerPageText() != null ? docInfo.getPerPageText() : new ArrayList<>();
+        EmbedDocumentSession session = prepareEmbedSession(docId, cookie, docInfo.getAssetKey(), pageCount);
+        if (session == null) {
+            return fallback;
+        }
+        List<List<String>> pages = new ArrayList<>();
+        int chunk = 25;
+        for (int start = 1; start <= pageCount; start += chunk) {
+            int end = Math.min(pageCount, start + chunk - 1);
+            int pct = 10 + (int) (85.0 * end / pageCount);
+            updateProgress(docId, "rendering", end, pageCount, pct, "Extracting text " + end + "/" + pageCount + " pages...");
+            String html = buildChunkHtmlOnDemand(session, start, end);
+            org.jsoup.nodes.Document parsed = (html != null) ? org.jsoup.Jsoup.parse(html) : null;
+            for (int p = start; p <= end; p++) {
+                org.jsoup.nodes.Element page = (parsed != null) ? parsed.getElementById("outer_page_" + p) : null;
+                pages.add(page != null ? pageLines(page) : new ArrayList<>());
+            }
+        }
+        boolean anyText = pages.stream().anyMatch(l -> !l.isEmpty());
+        return anyText ? pages : fallback;
+    }
+
+    private static List<String> pageLines(org.jsoup.nodes.Element page) {
+        // top -> (left -> text); Scribd places each run absolutely, runs on one line share (almost) the same top
+        TreeMap<Integer, TreeMap<Integer, String>> rows = new TreeMap<>();
+        for (org.jsoup.nodes.Element span : page.select(".text_layer span.a")) {
+            String style = span.attr("style");
+            Matcher mt = STYLE_TOP.matcher(style);
+            Matcher ml = STYLE_LEFT.matcher(style);
+            Integer ownTop = mt.find() ? Integer.parseInt(mt.group(1)) : null;
+            if (ownTop == null) {
+                // Runs grouped in <span class=g style="top:..."> inherit the line position from that group.
+                org.jsoup.nodes.Element group = span.parents().stream()
+                        .filter(el -> el.hasClass("g")).findFirst().orElse(null);
+                if (group != null) {
+                    Matcher gt = STYLE_TOP.matcher(group.attr("style"));
+                    if (gt.find()) ownTop = Integer.parseInt(gt.group(1));
+                }
+            }
+            int top = (ownTop != null) ? ownTop : 0;
+            int left = ml.find() ? Integer.parseInt(ml.group(1)) : 0;
+            Integer rowKey = rows.floorKey(top);
+            if (rowKey == null || top - rowKey > 40) {
+                Integer above = rows.ceilingKey(top);
+                rowKey = (above != null && above - top <= 40) ? above : top;
+            }
+            rows.computeIfAbsent(rowKey, k -> new TreeMap<>()).merge(left, span.wholeText(), String::concat);
+        }
+        List<String> lines = new ArrayList<>();
+        for (TreeMap<Integer, String> row : rows.values()) {
+            String line = String.join("", row.values())
+                    .replaceAll("[\\uE000-\\uF8FF]", "")   // private-use glyph codes from Scribd's subset fonts
+                    .replace(' ', ' ')
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (!line.isEmpty()) {
+                lines.add(line);
+            }
+        }
+        return lines;
     }
 
     public String buildChunkHtmlOnDemand(EmbedDocumentSession session, int startP, int endP) {

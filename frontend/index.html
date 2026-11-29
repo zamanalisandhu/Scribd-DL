@@ -198,7 +198,7 @@
                                 <input 
                                     type="url" 
                                     id="scribdUrl" 
-                                    placeholder="https://www.scribd.com/document/123456789/Title-of-Document" 
+                                    placeholder="scribd.com/document/123456789/…"
                                     class="w-full pl-11 pr-28 py-3.5 sm:py-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm sm:text-base text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition"
                                     required
                                     autocomplete="off"
@@ -222,6 +222,8 @@
                                     </button>
                                 </div>
                             </div>
+                            <!-- Live link check -->
+                            <p id="urlHint" class="hidden text-xs flex items-center gap-1.5 pl-1" aria-live="polite"></p>
                         </div>
 
                         <!-- Format & Options Row -->
@@ -334,7 +336,7 @@
                                     </div>
                                     <div class="flex items-center gap-1.5">
                                         <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-brand-500"></i>
-                                        <span>Size: <strong id="resSize" class="text-slate-800 dark:text-slate-200">3.8 MB</strong></span>
+                                        <span>Size: <strong id="resSize" class="text-slate-800 dark:text-slate-200" title="Shown after the file is ready">—</strong></span>
                                     </div>
                                     <div class="flex items-center gap-1.5">
                                         <i data-lucide="user" class="w-3.5 h-3.5 text-brand-500"></i>
@@ -384,10 +386,21 @@
                                     </div>
                                     <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                                         <span id="dlPagesProgress">0 / 0 Pages</span>
-                                        <span id="dlSpeedIndicator" class="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
-                                            <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i> High-Speed Engine
+                                        <span id="dlEta" class="font-medium flex items-center gap-1">
+                                            <i data-lucide="clock" class="w-3 h-3"></i> <span id="dlEtaText">Estimating time…</span>
                                         </span>
                                     </div>
+                                    <!-- Stage stepper -->
+                                    <ol id="dlStages" class="grid grid-cols-4 gap-1 pt-1 text-[10px] sm:text-[11px] font-medium">
+                                        <li data-stage="prepare" class="dl-stage flex items-center gap-1 text-slate-400"><span class="dl-dot w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>Prepare</li>
+                                        <li data-stage="render" class="dl-stage flex items-center gap-1 text-slate-400"><span class="dl-dot w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>Render pages</li>
+                                        <li data-stage="finalize" class="dl-stage flex items-center gap-1 text-slate-400"><span class="dl-dot w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>Finalize</li>
+                                        <li data-stage="done" class="dl-stage flex items-center gap-1 text-slate-400"><span class="dl-dot w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>Done</li>
+                                    </ol>
+                                    <p id="dlLargeNote" class="hidden text-[11px] text-amber-700 dark:text-amber-400 flex items-start gap-1.5">
+                                        <i data-lucide="info" class="w-3.5 h-3.5 flex-shrink-0 mt-px"></i>
+                                        <span>Large document: this can take 1–3 minutes. Please keep this tab open.</span>
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -397,10 +410,22 @@
                     <div id="errorAlert" class="hidden mt-4 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs sm:text-sm flex items-start gap-3">
                         <i data-lucide="alert-circle" class="w-5 h-5 flex-shrink-0 text-rose-500 mt-0.5"></i>
                         <div>
-                            <span class="font-bold">Invalid Scribd URL:</span>
+                            <span id="errorTitle" class="font-bold">Invalid Scribd URL:</span>
                             <span id="errorMessage" class="block text-slate-600 dark:text-slate-300 mt-0.5">Please ensure your link starts with https://www.scribd.com/document/... or https://www.scribd.com/doc/...</span>
                         </div>
                     </div>
+                </div>
+
+                <!-- Recent Downloads (stored only in this browser) -->
+                <div id="recentSection" class="hidden mt-8 text-left">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                            <i data-lucide="history" class="w-4 h-4 text-brand-500"></i> Recent downloads
+                        </h3>
+                        <button type="button" id="clearRecentBtn" class="text-xs text-slate-400 hover:text-rose-500 transition">Clear</button>
+                    </div>
+                    <div id="recentList" class="grid gap-2"></div>
+                    <p class="mt-2 text-[11px] text-slate-400">Saved only in this browser.</p>
                 </div>
 
                 <!-- Live Social Proof Stats -->
@@ -538,7 +563,7 @@
                         </div>
                         <h4 class="font-bold text-base text-slate-900 dark:text-white mb-1.5">Privacy First</h4>
                         <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                            We do not retain documents on our servers. Files are fetched dynamically in-memory and securely delivered to your browser.
+                            No login needed. Generated files are kept only briefly for faster repeat downloads and are deleted automatically within 24 hours. Delivered securely to your browser.
                         </p>
                     </div>
 
@@ -918,6 +943,17 @@
                 clearBtn.classList.add('hidden');
             }
             errorAlert.classList.add('hidden');
+            if (typeof updateUrlHint === 'function') updateUrlHint();
+        });
+
+        // Pasting a valid link loads the document right away
+        scribdUrlInput.addEventListener('paste', () => {
+            setTimeout(() => {
+                updateUrlHint();
+                if (isValidScribdUrl(scribdUrlInput.value)) {
+                    form.dispatchEvent(new Event('submit'));
+                }
+            }, 0);
         });
 
         clearBtn.addEventListener('click', () => {
@@ -925,6 +961,7 @@
             clearBtn.classList.add('hidden');
             scribdUrlInput.focus();
             errorAlert.classList.add('hidden');
+            urlHint.classList.add('hidden');
         });
 
         // Clipboard Paste functionality
@@ -936,6 +973,10 @@
                         scribdUrlInput.value = text.trim();
                         clearBtn.classList.remove('hidden');
                         errorAlert.classList.add('hidden');
+                        updateUrlHint();
+                        if (isValidScribdUrl(scribdUrlInput.value)) {
+                            form.dispatchEvent(new Event('submit'));
+                        }
                     }
                 } else {
                     const pasted = prompt("Paste your Scribd URL here:");
@@ -967,18 +1008,149 @@
             });
         });
 
-        // URL validation logic
+        // URL validation logic (same link types the server understands)
+        const SCRIBD_LINK_RE = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)*scribd\.com\/(?:document|doc|presentation|read|embeds)\/(\d+)/i;
+        function scribdDocIdFromUrl(url) {
+            const m = (url || '').trim().match(SCRIBD_LINK_RE);
+            return m ? m[1] : null;
+        }
         function isValidScribdUrl(url) {
-            try {
-                const parsed = new URL(url);
-                return (
-                    (parsed.hostname.includes('scribd.com')) &&
-                    (parsed.pathname.includes('/document/') || parsed.pathname.includes('/doc/') || parsed.pathname.includes('/presentation/'))
-                );
-            } catch {
-                return false;
+            return scribdDocIdFromUrl(url) !== null;
+        }
+        function normalizeScribdUrl(url) {
+            const u = (url || '').trim();
+            return /^https?:\/\//i.test(u) ? u : 'https://' + u;
+        }
+
+        // Live link check shown under the input
+        const urlHint = document.getElementById('urlHint');
+        function updateUrlHint() {
+            const value = scribdUrlInput.value.trim();
+            if (!value) {
+                urlHint.classList.add('hidden');
+                return;
+            }
+            const id = scribdDocIdFromUrl(value);
+            urlHint.classList.remove('hidden', 'text-emerald-600', 'dark:text-emerald-400', 'text-rose-600', 'dark:text-rose-400');
+            if (id) {
+                urlHint.classList.add('text-emerald-600', 'dark:text-emerald-400');
+                urlHint.innerHTML = `<i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Looks good — Scribd document #${id}`;
+            } else {
+                urlHint.classList.add('text-rose-600', 'dark:text-rose-400');
+                urlHint.innerHTML = `<i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> This doesn't look like a Scribd document link (e.g. scribd.com/document/123456789/…)`;
+            }
+            lucide.createIcons();
+        }
+
+        // Friendly error box
+        const errorTitle = document.getElementById('errorTitle');
+        function showError(title, message) {
+            errorTitle.innerText = title;
+            errorMessage.innerText = message;
+            errorAlert.classList.remove('hidden');
+            lucide.createIcons();
+        }
+        function friendlyServerError(rawMessage, status) {
+            const m = (rawMessage || '').toLowerCase();
+            if (m.includes('invalid scribd') || m.includes('invalid url')) {
+                return ['Invalid link', 'Please paste a link like https://www.scribd.com/document/123456789/…'];
+            }
+            if (status === 404 || m.includes('404') || m.includes('not found') || m.includes('private') || m.includes('403')) {
+                return ['Document not available', 'This document may be private, removed, or not public on Scribd.'];
+            }
+            if (status === 0 || status >= 500) {
+                return ['Server problem', 'Something went wrong while preparing your file. Please try again in a minute.'];
+            }
+            return ['Could not read this document', 'Please check the link and try again.'];
+        }
+
+        // Network fetch that survives a sleeping free-tier server (cold start): retries with a visible message
+        async function fetchWithWakeup(url, onWaiting) {
+            const attempts = API_BASE ? 4 : 1;
+            for (let i = 0; i < attempts; i++) {
+                try {
+                    return await fetch(url);
+                } catch (err) {
+                    if (i === attempts - 1) throw err;
+                    if (onWaiting) onWaiting(i + 1);
+                    await new Promise(r => setTimeout(r, 8000));
+                }
             }
         }
+
+        // Recent downloads (kept only in this browser)
+        const RECENT_KEY = 'scribddl_recent_v1';
+        const recentSection = document.getElementById('recentSection');
+        const recentList = document.getElementById('recentList');
+        function loadRecent() {
+            try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; }
+        }
+        function saveRecent(items) {
+            try { localStorage.setItem(RECENT_KEY, JSON.stringify(items.slice(0, 8))); } catch (e) {}
+        }
+        function addRecent(entry) {
+            const items = loadRecent().filter(x => !(x.docId === entry.docId && x.format === entry.format));
+            items.unshift(entry);
+            saveRecent(items);
+            renderRecent();
+        }
+        function timeAgo(ts) {
+            const s = Math.max(1, Math.round((Date.now() - ts) / 1000));
+            if (s < 60) return 'just now';
+            if (s < 3600) return Math.round(s / 60) + ' min ago';
+            if (s < 86400) return Math.round(s / 3600) + ' h ago';
+            return Math.round(s / 86400) + ' d ago';
+        }
+        function renderRecent() {
+            const items = loadRecent();
+            recentList.innerHTML = '';
+            recentSection.classList.toggle('hidden', items.length === 0);
+            items.forEach(item => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-3 p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800';
+                const thumb = document.createElement('div');
+                thumb.className = 'w-9 h-12 rounded bg-slate-100 dark:bg-slate-800 overflow-hidden flex-shrink-0 flex items-center justify-center text-slate-400';
+                if (item.thumb) {
+                    const img = document.createElement('img');
+                    img.src = item.thumb; img.alt = ''; img.className = 'w-full h-full object-cover';
+                    img.onerror = () => { img.remove(); thumb.innerHTML = '<i data-lucide="file-text" class="w-4 h-4"></i>'; lucide.createIcons(); };
+                    thumb.appendChild(img);
+                } else {
+                    thumb.innerHTML = '<i data-lucide="file-text" class="w-4 h-4"></i>';
+                }
+                const info = document.createElement('div');
+                info.className = 'flex-1 min-w-0';
+                const t = document.createElement('p');
+                t.className = 'text-sm font-semibold text-slate-800 dark:text-slate-100 truncate';
+                t.textContent = item.title || ('Document ' + item.docId);
+                const meta = document.createElement('p');
+                meta.className = 'text-[11px] text-slate-500 dark:text-slate-400';
+                meta.textContent = `${(item.format || '').toUpperCase()} · ${item.pages || '?'} pages${item.size ? ' · ' + item.size : ''} · ${timeAgo(item.ts)}`;
+                info.append(t, meta);
+                const again = document.createElement('button');
+                again.type = 'button';
+                again.className = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-brand-900 transition';
+                again.innerHTML = '<i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> Again';
+                again.title = 'Load this document again';
+                again.addEventListener('click', () => {
+                    scribdUrlInput.value = item.url;
+                    const radio = document.querySelector(`input[name="format"][value="${item.format}"]`);
+                    if (radio) radio.checked = true;
+                    clearBtn.classList.remove('hidden');
+                    updateUrlHint();
+                    window.scrollTo({ top: form.getBoundingClientRect().top + window.scrollY - 100, behavior: 'smooth' });
+                    form.dispatchEvent(new Event('submit'));
+                });
+                row.append(thumb, info, again);
+                recentList.appendChild(row);
+            });
+            lucide.createIcons();
+        }
+        document.getElementById('clearRecentBtn').addEventListener('click', () => {
+            try { localStorage.removeItem(RECENT_KEY); } catch (e) {}
+            renderRecent();
+        });
+        renderRecent();
 
         // Extract ID and Title from Scribd URL
         function parseScribdMeta(url) {
@@ -1076,37 +1248,45 @@
             });
         }
 
-        // Form Submit Handler (Fetches real live Scribd data via local proxy)
+        // Form Submit Handler (fetches real Scribd metadata from the backend)
+        let submitInFlight = false;
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const rawUrl = scribdUrlInput.value.trim();
+            if (submitInFlight) return;
+            const rawUrl = normalizeScribdUrl(scribdUrlInput.value);
+            updateUrlHint();
 
             if (!isValidScribdUrl(rawUrl)) {
-                errorAlert.classList.remove('hidden');
+                showError('Invalid Scribd link:', 'Please paste a link like https://www.scribd.com/document/123456789/…');
                 resultCard.classList.add('hidden');
                 progressContainer.classList.add('hidden');
                 return;
             }
 
+            submitInFlight = true;
             errorAlert.classList.add('hidden');
             resultCard.classList.add('hidden');
             progressContainer.classList.remove('hidden');
+            const dlSection = document.getElementById('dlProgressSection');
+            if (dlSection) dlSection.classList.add('hidden');
 
             const selectedFormat = document.querySelector('input[name="format"]:checked').value.toUpperCase();
+            const setStatus = (pct, icon, text) => {
+                progressBar.style.width = pct + '%';
+                percentText.innerText = pct + '%';
+                statusMessage.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 ${icon === 'loader' ? 'animate-spin' : 'text-emerald-500'} inline mr-1.5"></i> ${text}`;
+                lucide.createIcons();
+            };
 
-            progressBar.style.width = '15%';
-            percentText.innerText = '15%';
-            statusMessage.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> Connecting to Scribd CDN...`;
-            lucide.createIcons();
-
+            setStatus(15, 'loader', 'Connecting to Scribd…');
             let progress = 15;
             const progressTimer = setInterval(() => {
                 if (progress < 80) {
-                    progress += 15;
+                    progress += 10;
                     progressBar.style.width = progress + '%';
                     percentText.innerText = progress + '%';
                     if (progress >= 45) {
-                        statusMessage.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> Fetching real title, author & pages from Scribd...`;
+                        statusMessage.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> Reading title, author & pages…`;
                         lucide.createIcons();
                     }
                 }
@@ -1123,58 +1303,41 @@
                     apiUrl += '&cookie=' + encodeURIComponent(cookieVal);
                 }
 
-                const apiRes = await fetch(apiUrl);
-                const data = await apiRes.json();
+                const apiRes = await fetchWithWakeup(apiUrl, (n) => {
+                    statusMessage.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> Server is waking up, please wait… (${n * 8}s)`;
+                    lucide.createIcons();
+                });
+                let data = null;
+                try { data = await apiRes.json(); } catch (e) { data = null; }
                 clearInterval(progressTimer);
 
-                progressBar.style.width = '95%';
-                percentText.innerText = '95%';
-                statusMessage.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> Parsing vector typography & assembling ${selectedFormat}...`;
-                lucide.createIcons();
+                if (!apiRes.ok || !data || !data.success) {
+                    const [title, msg] = friendlyServerError(data && data.error, apiRes.status);
+                    progressContainer.classList.add('hidden');
+                    showError(title + ':', msg);
+                    return;
+                }
 
-                await new Promise(r => setTimeout(r, 350));
-
-                progressBar.style.width = '100%';
-                percentText.innerText = '100%';
-                statusMessage.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-500 inline mr-1.5"></i> Real Scribd document loaded successfully!`;
-                lucide.createIcons();
-
+                setStatus(100, 'check-circle', 'Document found!');
                 await new Promise(r => setTimeout(r, 300));
                 progressContainer.classList.add('hidden');
 
-                if (data && data.success) {
-                    currentScribdDoc = data;
-                    resDocId.innerText = data.docId;
-                    resTitle.innerText = data.title;
-                    resAuthor.innerText = data.author;
-                    resPages.innerText = data.pageCount + ' Pages';
-                    resFormat.innerText = selectedFormat;
-                    resSize.innerText = ((data.pageCount * 0.12) + 0.8).toFixed(1) + ' MB';
+                currentScribdDoc = data;
+                currentScribdDoc.targetUrl = rawUrl;
+                resDocId.innerText = data.docId;
+                resTitle.innerText = data.title;
+                resAuthor.innerText = data.author;
+                resPages.innerText = data.pageCount + ' Pages';
+                resFormat.innerText = selectedFormat;
+                resSize.innerText = '—';
 
-                    if (data.thumbnailUrl) {
-                        resThumbnail.src = data.thumbnailUrl;
-                        resThumbnail.classList.remove('hidden');
-                        resThumbnailFallback.classList.add('hidden');
-                    } else {
-                        resThumbnail.classList.add('hidden');
-                        resThumbnailFallback.classList.remove('hidden');
-                    }
+                if (data.thumbnailUrl) {
+                    resThumbnail.src = data.thumbnailUrl;
+                    resThumbnail.classList.remove('hidden');
+                    resThumbnailFallback.classList.add('hidden');
                 } else {
-                    const meta = parseScribdMeta(rawUrl);
-                    currentScribdDoc = {
-                        docId: meta.docId,
-                        title: meta.title,
-                        author: 'Scribd Contributor',
-                        pageCount: 30,
-                        extractedLines: [],
-                        thumbnailUrl: ''
-                    };
-                    resDocId.innerText = meta.docId;
-                    resTitle.innerText = meta.title;
-                    resAuthor.innerText = 'Scribd Contributor';
-                    resPages.innerText = '30 Pages';
-                    resFormat.innerText = selectedFormat;
-                    resSize.innerText = '3.5 MB';
+                    resThumbnail.classList.add('hidden');
+                    resThumbnailFallback.classList.remove('hidden');
                 }
 
                 resultCard.classList.remove('hidden');
@@ -1182,25 +1345,13 @@
 
             } catch (err) {
                 clearInterval(progressTimer);
-                console.warn('API error, using client fallback:', err);
-                const meta = parseScribdMeta(rawUrl);
-                currentScribdDoc = {
-                    docId: meta.docId,
-                    title: meta.title,
-                    author: 'Scribd Contributor',
-                    pageCount: 30,
-                    extractedLines: [],
-                    thumbnailUrl: ''
-                };
-                resDocId.innerText = meta.docId;
-                resTitle.innerText = meta.title;
-                resAuthor.innerText = 'Scribd Contributor';
-                resPages.innerText = '30 Pages';
-                resFormat.innerText = selectedFormat;
-                resSize.innerText = '3.5 MB';
+                console.warn('API error:', err);
                 progressContainer.classList.add('hidden');
-                resultCard.classList.remove('hidden');
-                resultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                showError("Can't reach the server:", API_BASE
+                    ? 'The server may be starting up or busy. Please wait a minute and try again.'
+                    : 'Please make sure the app server is running, then try again.');
+            } finally {
+                submitInFlight = false;
             }
         });
 
@@ -1428,17 +1579,57 @@ ET`;
             return new Blob(['\ufeff' + textContent], { type: 'text/plain;charset=utf-8' });
         }
 
-        // Safe, seamless downloader that NEVER unloads the page or loses content
+        function formatBytes(n) {
+            if (!n && n !== 0) return '';
+            if (n < 1024 * 1024) return Math.max(1, Math.round(n / 1024)) + ' KB';
+            return (n / (1024 * 1024)).toFixed(1) + ' MB';
+        }
+        function formatDuration(sec) {
+            sec = Math.max(1, Math.round(sec));
+            if (sec < 60) return sec + 's';
+            const m = Math.floor(sec / 60), s = sec % 60;
+            return s ? `${m}m ${s}s` : `${m}m`;
+        }
+        // Marks the current stage in the stepper: prepare → render → finalize → done
+        function setStage(stage) {
+            const order = ['prepare', 'render', 'finalize', 'done'];
+            const current = order.indexOf(stage);
+            document.querySelectorAll('#dlStages .dl-stage').forEach(li => {
+                const idx = order.indexOf(li.dataset.stage);
+                const dot = li.querySelector('.dl-dot');
+                li.classList.remove('text-slate-400', 'text-brand-600', 'dark:text-brand-400', 'text-emerald-600', 'dark:text-emerald-400');
+                dot.classList.remove('bg-slate-300', 'dark:bg-slate-600', 'bg-brand-500', 'animate-pulse', 'bg-emerald-500');
+                if (idx < current || stage === 'done') {
+                    li.classList.add('text-emerald-600', 'dark:text-emerald-400');
+                    dot.classList.add('bg-emerald-500');
+                } else if (idx === current) {
+                    li.classList.add('text-brand-600', 'dark:text-brand-400');
+                    dot.classList.add('bg-brand-500', 'animate-pulse');
+                } else {
+                    li.classList.add('text-slate-400');
+                    dot.classList.add('bg-slate-300', 'dark:bg-slate-600');
+                }
+            });
+        }
+        function stageFromProgress(p) {
+            if (!p || p.status === 'idle' || p.status === 'starting' || (p.percent || 0) < 10) return 'prepare';
+            if (p.status === 'complete' || (p.percent || 0) >= 96 || /finaliz/i.test(p.message || '')) return 'finalize';
+            return 'render';
+        }
+
+        // Safe downloader: streams the file, shows real progress, and never leaves the page
         async function performSafeDownload(btnElement) {
             const format = resFormat.innerText.toLowerCase();
-            const rawUrl = (currentScribdDoc && (currentScribdDoc.targetUrl || currentScribdDoc.url)) || scribdUrlInput.value.trim();
-            const docId = (currentScribdDoc && currentScribdDoc.docId) || (rawUrl.match(/\/(?:document|doc|presentation|read|embeds)\/(\d+)/) || [])[1];
+            const rawUrl = (currentScribdDoc && (currentScribdDoc.targetUrl || currentScribdDoc.url)) || normalizeScribdUrl(scribdUrlInput.value);
+            const docId = (currentScribdDoc && currentScribdDoc.docId) || scribdDocIdFromUrl(rawUrl);
+            const pageCount = (currentScribdDoc && currentScribdDoc.pageCount) || 0;
 
             if (!rawUrl) return;
+            errorAlert.classList.add('hidden');
 
             const originalHtml = btnElement.innerHTML;
             btnElement.disabled = true;
-            btnElement.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> <span>Downloading ${format.toUpperCase()}...</span>`;
+            btnElement.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin inline mr-1.5"></i> <span>Preparing ${format.toUpperCase()}…</span>`;
             lucide.createIcons();
 
             const dlProgressSection = document.getElementById('dlProgressSection');
@@ -1446,34 +1637,54 @@ ET`;
             const dlPercentText = document.getElementById('dlPercentText');
             const dlStatusText = document.getElementById('dlStatusText');
             const dlPagesProgress = document.getElementById('dlPagesProgress');
+            const dlEtaText = document.getElementById('dlEtaText');
+            const dlLargeNote = document.getElementById('dlLargeNote');
 
-            if (dlProgressSection) {
-                dlProgressSection.classList.remove('hidden');
-                dlProgressBar.style.width = '5%';
-                dlPercentText.innerText = '5%';
-                dlStatusText.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin inline mr-1 text-brand-500"></i> <span>Initializing download...</span>`;
+            const setBar = (pct, icon, html, spin = true) => {
+                dlProgressBar.style.width = `${pct}%`;
+                dlPercentText.innerText = `${pct}%`;
+                dlStatusText.innerHTML = `<i data-lucide="${icon}" class="w-3.5 h-3.5 inline mr-1 ${spin ? 'animate-spin text-brand-500' : 'text-emerald-500'}"></i> <span>${html}</span>`;
                 lucide.createIcons();
-            }
+            };
+            const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            dlProgressSection.classList.remove('hidden');
+            dlLargeNote.classList.toggle('hidden', pageCount < 40 || format !== 'pdf');
+            dlPagesProgress.innerText = pageCount ? `0 / ${pageCount} Pages` : '';
+            dlEtaText.innerText = 'Estimating time…';
+            setStage('prepare');
+            setBar(3, 'loader-2', 'Starting…');
+
+            // ETA from the observed rate of progress
+            const started = Date.now();
+            let firstSample = null;
+            let lastPercent = 0;
 
             let pollInterval = null;
-            if (docId && dlProgressSection) {
+            if (docId) {
                 pollInterval = setInterval(async () => {
                     try {
                         const pRes = await fetch(`${API_BASE}/api/progress?doc_id=${docId}`);
-                        if (pRes.ok) {
-                            const pData = await pRes.json();
-                            if (pData && pData.percent !== undefined) {
-                                dlProgressBar.style.width = `${pData.percent}%`;
-                                dlPercentText.innerText = `${pData.percent}%`;
-                                dlStatusText.innerHTML = `<i data-lucide="${pData.percent >= 100 ? 'check-circle' : 'loader-2'}" class="w-3.5 h-3.5 inline mr-1 ${pData.percent >= 100 ? 'text-emerald-500' : 'animate-spin text-brand-500'}"></i> <span>${pData.message || 'Processing...'}</span>`;
-                                if (pData.total > 1) {
-                                    dlPagesProgress.innerText = `${pData.current} / ${pData.total} Pages`;
-                                }
-                                lucide.createIcons();
-                            }
+                        if (!pRes.ok) return;
+                        const pData = await pRes.json();
+                        if (!pData || pData.percent === undefined || pData.status === 'idle') return;
+                        const pct = Math.max(lastPercent, Math.min(99, pData.percent));
+                        lastPercent = pct;
+                        setBar(pct, 'loader-2', escapeHtml(pData.message || 'Processing…'));
+                        setStage(stageFromProgress(pData));
+                        if (pData.total > 1) {
+                            dlPagesProgress.innerText = `${pData.current} / ${pData.total} Pages`;
+                        }
+                        const now = Date.now();
+                        if (pct >= 12 && !firstSample) firstSample = { t: now, p: pct };
+                        if (firstSample && pct > firstSample.p + 2 && pct < 96) {
+                            const rate = (pct - firstSample.p) / ((now - firstSample.t) / 1000);
+                            dlEtaText.innerText = `~${formatDuration((100 - pct) / rate)} left`;
+                        } else if (pct >= 96) {
+                            dlEtaText.innerText = 'Almost done…';
                         }
                     } catch (e) {}
-                }, 350);
+                }, 500);
             }
 
             try {
@@ -1482,10 +1693,18 @@ ET`;
                 if (cookieVal) {
                     downloadUrl += `&cookie=${encodeURIComponent(cookieVal)}`;
                 }
-                const res = await fetch(downloadUrl);
+                const res = await fetchWithWakeup(downloadUrl, (n) => setBar(3, 'loader-2', `Server is waking up, please wait… (${n * 8}s)`));
                 if (!res.ok) {
-                    throw new Error(`Server returned status ${res.status}`);
+                    let text = '';
+                    try { text = await res.text(); } catch (e) {}
+                    const err = new Error(text || `HTTP ${res.status}`);
+                    err.status = res.status;
+                    throw err;
                 }
+                if (pollInterval) clearInterval(pollInterval);
+                setStage('finalize');
+                setBar(99, 'loader-2', 'Saving file…');
+
                 const blob = await res.blob();
                 const blobUrl = URL.createObjectURL(blob);
                 const safeName = (currentScribdDoc && currentScribdDoc.safeTitle) ? currentScribdDoc.safeTitle : 'Scribd_Document';
@@ -1504,13 +1723,23 @@ ET`;
                 document.body.removeChild(a);
                 setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
 
-                if (pollInterval) clearInterval(pollInterval);
-                if (dlProgressSection) {
-                    dlProgressBar.style.width = '100%';
-                    dlPercentText.innerText = '100%';
-                    dlStatusText.innerHTML = `<i data-lucide="check-circle" class="w-3.5 h-3.5 inline mr-1 text-emerald-500"></i> <span class="text-emerald-600 dark:text-emerald-400 font-bold">Download Complete & Saved!</span>`;
-                    lucide.createIcons();
-                }
+                const sizeText = formatBytes(blob.size);
+                resSize.innerText = sizeText;
+                setStage('done');
+                setBar(100, 'check-circle', `<span class="text-emerald-600 dark:text-emerald-400 font-bold">Saved: ${escapeHtml(fileName)}</span>`, false);
+                dlEtaText.innerText = `Took ${formatDuration((Date.now() - started) / 1000)}`;
+                dlLargeNote.classList.add('hidden');
+
+                addRecent({
+                    docId: docId,
+                    url: rawUrl,
+                    title: currentScribdDoc ? currentScribdDoc.title : fileName,
+                    format: format,
+                    pages: pageCount,
+                    size: sizeText,
+                    thumb: currentScribdDoc ? currentScribdDoc.thumbnailUrl : '',
+                    ts: Date.now()
+                });
 
                 btnElement.innerHTML = `<i data-lucide="check" class="w-4 h-4 inline mr-1.5 text-emerald-300"></i> <span>Saved to Downloads!</span>`;
                 lucide.createIcons();
@@ -1521,8 +1750,17 @@ ET`;
                 }, 4000);
             } catch (err) {
                 if (pollInterval) clearInterval(pollInterval);
-                console.error("Download failed:", err);
-                alert("Download encounter: Please check the document URL and try again.");
+                console.error('Download failed:', err);
+                const isNetwork = err instanceof TypeError;
+                const [title, msg] = isNetwork
+                    ? ["Can't reach the server", 'Your connection dropped or the server restarted. Please try again.']
+                    : friendlyServerError(err.message, err.status || 500);
+                dlProgressBar.style.width = '0%';
+                dlPercentText.innerText = '';
+                dlStatusText.innerHTML = `<i data-lucide="x-circle" class="w-3.5 h-3.5 inline mr-1 text-rose-500"></i> <span class="text-rose-600 dark:text-rose-400">Download failed</span>`;
+                dlEtaText.innerText = '';
+                dlLargeNote.classList.add('hidden');
+                showError(title + ':', msg);
                 btnElement.disabled = false;
                 btnElement.innerHTML = originalHtml;
                 lucide.createIcons();
@@ -1659,6 +1897,11 @@ ET`;
         resetFormBtn.addEventListener('click', () => {
             resultCard.classList.add('hidden');
             progressContainer.classList.add('hidden');
+            errorAlert.classList.add('hidden');
+            urlHint.classList.add('hidden');
+            const dlSection = document.getElementById('dlProgressSection');
+            if (dlSection) dlSection.classList.add('hidden');
+            currentScribdDoc = null;
             scribdUrlInput.value = '';
             clearBtn.classList.add('hidden');
             scribdUrlInput.focus();
