@@ -67,6 +67,40 @@ public class ScribdService {
     @Value("${scribd.default.cookie:}")
     private String defaultCookie;
 
+    /** Chrome processes rendering chunks at the same time; 0 = pick from machine memory and CPUs. */
+    @Value("${scribd.render.parallelism:0}")
+    private int renderParallelism;
+
+    /** Pages per Chrome render; 0 = pick from machine memory. */
+    @Value("${scribd.render.chunk-pages:0}")
+    private int renderChunkPages;
+
+    private static long machineMemoryBytes() {
+        try {
+            java.lang.management.OperatingSystemMXBean os = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+            if (os instanceof com.sun.management.OperatingSystemMXBean sun) {
+                return sun.getTotalMemorySize(); // container-aware on JDK 17+
+            }
+        } catch (Throwable ignored) {}
+        return Runtime.getRuntime().maxMemory() * 4;
+    }
+
+    /** Small servers (e.g. 512 MB) render one small chunk at a time; bigger machines run several in parallel. */
+    int effectiveParallelism() {
+        if (renderParallelism > 0) return renderParallelism;
+        long mem = machineMemoryBytes();
+        int cpus = Runtime.getRuntime().availableProcessors();
+        if (mem < 1_500L * 1024 * 1024) return 1;
+        long byMem = (mem - 1_024L * 1024 * 1024) / (600L * 1024 * 1024);
+        return (int) Math.max(1, Math.min(4, Math.min(cpus, byMem)));
+    }
+
+    int effectiveChunkPages(int pageCount) {
+        if (renderChunkPages > 0) return renderChunkPages;
+        if (machineMemoryBytes() < 1_500L * 1024 * 1024) return pageCount > 60 ? 6 : 8;
+        return 12;
+    }
+
     public ScribdService(HeadlessBrowserService headlessBrowserService, BrandingService brandingService) {
         this.headlessBrowserService = headlessBrowserService;
         this.brandingService = brandingService;
@@ -420,33 +454,64 @@ public class ScribdService {
         }
 
         // 4. PDF TIER 1: Authentic Headless Browser Rendering with On-Demand Chunking (1:1 Vector PDF)
-        // No page cap: chunks are rendered one at a time and buffered on disk, and the merge is linear,
-        // so long books render fine. The image stitcher below only has page backgrounds (text pages
+        // No page cap: chunks are buffered on disk (rendered in parallel when the machine has the memory)
+        // and the merge is linear, so long books render fine. The image stitcher below only has page backgrounds (text pages
         // come out blank), so it must stay a last resort.
         if (headlessBrowserService.isAvailable()) {
             updateProgress(docId, "rendering", 0, pageCount, 10, "Preparing 1:1 vector layout (" + pageCount + " pages)...");
             EmbedDocumentSession session = prepareEmbedSession(docId, effectiveCookie, docInfo.getAssetKey(), pageCount);
             if (session != null) {
-                int chunkSize = (pageCount > 60) ? 6 : 8;
+                int chunkSize = effectiveChunkPages(pageCount);
                 int totalChunks = (int) Math.ceil((double) pageCount / chunkSize);
+                int parallelism = Math.min(effectiveParallelism(), totalChunks);
+                log.info("Rendering doc {}: {} pages in {} chunks of {} pages, {} in parallel", docId, pageCount, totalChunks, chunkSize, parallelism);
+
+                // Chunks render in parallel (each in its own Chrome) and are collected back in page order.
+                ExecutorService renderPool = Executors.newFixedThreadPool(parallelism);
+                List<Future<File>> chunkFutures = new ArrayList<>();
+                AtomicInteger pagesDone = new AtomicInteger(0);
+                AtomicInteger chunksDone = new AtomicInteger(0);
+                for (int c = 0; c < totalChunks; c++) {
+                    final int startP = c * chunkSize + 1;
+                    final int endP = Math.min(pageCount, (c + 1) * chunkSize);
+                    chunkFutures.add(renderPool.submit(() -> {
+                        File f = renderChunkResilient(session, docInfo, effectiveCookie, docId, startP, endP);
+                        int pages = pagesDone.addAndGet(endP - startP + 1);
+                        int pct = 15 + (int) ((chunksDone.incrementAndGet() / (double) totalChunks) * 80);
+                        updateProgress(docId, "rendering", pages, pageCount, pct, "Rendering vector pages " + pages + "/" + pageCount + "...");
+                        return f;
+                    }));
+                }
+
                 List<File> tempChunkPdfs = new ArrayList<>();
                 boolean allSucceeded = true;
-
-                for (int c = 0; c < totalChunks; c++) {
-                    int startP = c * chunkSize + 1;
-                    int endP = Math.min(pageCount, (c + 1) * chunkSize);
-                    int chunkPages = endP - startP + 1;
-                    int pct = 15 + (int) (((c + 1) / (double) totalChunks) * 80);
-                    updateProgress(docId, "rendering", endP, pageCount, pct, "Rendering vector pages " + endP + "/" + pageCount + "...");
-
-                    File tempPdf = renderChunkResilient(session, docInfo, effectiveCookie, docId, startP, endP);
-                    if (tempPdf != null) {
-                        tempChunkPdfs.add(tempPdf);
-                    } else {
-                        log.warn("Chunk {} (pages {}-{}) failed for doc {} even after self-healing", c + 1, startP, endP, docId);
+                for (int c = 0; c < chunkFutures.size(); c++) {
+                    File f = null;
+                    try {
+                        f = chunkFutures.get(c).get();
+                    } catch (Exception e) {
+                        log.warn("Chunk {} of doc {} threw: {}", c + 1, docId, e.getMessage());
+                    }
+                    if (f == null) {
+                        log.warn("Chunk {} failed for doc {} even after self-healing", c + 1, docId);
                         allSucceeded = false;
+                        chunkFutures.forEach(fu -> fu.cancel(true));
+                        // collect files from chunks that did finish so they get cleaned up below
+                        for (Future<File> fu : chunkFutures) {
+                            try {
+                                if (fu.isDone() && !fu.isCancelled() && fu.get() != null) tempChunkPdfs.add(fu.get());
+                            } catch (Exception ignored) {}
+                        }
                         break;
                     }
+                    tempChunkPdfs.add(f);
+                }
+                renderPool.shutdownNow();
+                if (!allSucceeded) {
+                    for (File f : tempChunkPdfs) {
+                        try { f.delete(); } catch (Exception ignored) {}
+                    }
+                    tempChunkPdfs.clear();
                 }
 
                 if (allSucceeded && !tempChunkPdfs.isEmpty()) {

@@ -144,6 +144,9 @@ public class HeadlessBrowserService {
                     "--allow-file-access-from-files",
                     "--user-data-dir=" + tempProfile.toAbsolutePath().toString(),
                     "--no-pdf-header-footer",
+                    // Chrome tags every text span for accessibility by default: ~1,700 structure objects per
+                    // page, which made a 478-page book 112 MB instead of ~10 MB and slowed merge + branding.
+                    "--disable-pdf-tagging",
                     "--print-to-pdf=" + tempPdf.toAbsolutePath().toString(),
                     fileUrl
             ));
@@ -168,7 +171,15 @@ public class HeadlessBrowserService {
             drainThread.setDaemon(true);
             drainThread.start();
 
-            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            boolean finished;
+            try {
+                finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (InterruptedException ie) {
+                // The download was cancelled (e.g. another chunk failed): never leave Chrome running.
+                process.destroyForcibly();
+                Thread.currentThread().interrupt();
+                return null;
+            }
             if (!finished) {
                 process.destroyForcibly();
                 lastExecutionLog = "TIMEOUT: Doc " + docId + " timed out after " + timeoutSeconds + "s. Chrome logs: " + logOutput;
@@ -228,6 +239,13 @@ public class HeadlessBrowserService {
 
                     lastExecutionLog = "SUCCESS: Doc " + docId + " rendered " + actualPages + " pages, size " + pdfFile.length() + " bytes, textLen=" + fullText.length();
                     log.info(lastExecutionLog);
+
+                    // Safety net for Chrome builds that ignore --disable-pdf-tagging: drop the structure tree.
+                    if (stripStructureTree(doc)) {
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        doc.save(bos);
+                        return bos.toByteArray();
+                    }
                 }
                 return Files.readAllBytes(tempPdf);
             } else {
@@ -251,6 +269,18 @@ public class HeadlessBrowserService {
             }
         }
         return null;
+    }
+
+    /** Removes the tagged-PDF structure tree (if any). Returns true when something was removed. */
+    static boolean stripStructureTree(PDDocument doc) {
+        org.apache.pdfbox.cos.COSDictionary catalog = doc.getDocumentCatalog().getCOSObject();
+        if (!catalog.containsKey(org.apache.pdfbox.cos.COSName.STRUCT_TREE_ROOT)) return false;
+        catalog.removeItem(org.apache.pdfbox.cos.COSName.STRUCT_TREE_ROOT);
+        catalog.removeItem(org.apache.pdfbox.cos.COSName.MARK_INFO);
+        for (PDPage page : doc.getPages()) {
+            page.getCOSObject().removeItem(org.apache.pdfbox.cos.COSName.STRUCT_PARENTS);
+        }
+        return true;
     }
 
     private String detectBrowserExecutable() {
