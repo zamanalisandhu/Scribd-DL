@@ -1,0 +1,16 @@
+{
+  "name": "scribddl-ui-build",
+  "private": true,
+  "description": "Builds the static UI assets (minified Tailwind CSS + Lucide icon subset) and syncs the frontend copy.",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i src.css -o ../src/main/resources/static/assets/app.css --minify",
+    "build:icons": "node build_icons.js ../src/main/resources/static/index.html ../src/main/resources/static/assets/icons.js",
+    "version": "node version_assets.js",
+    "sync": "node sync_frontend.js",
+    "build": "npm run build:css && npm run build:icons && npm run version && npm run sync"
+  },
+  "devDependencies": {
+    "lucide": "0.469.0",
+    "tailwindcss": "3.4.17"
+  }
+}

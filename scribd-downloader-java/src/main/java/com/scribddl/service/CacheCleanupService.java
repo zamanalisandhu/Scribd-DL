@@ -28,10 +28,6 @@ public class CacheCleanupService {
         this.ttl = Duration.ofHours(Math.max(1, ttlHours));
     }
 
-    public Duration getTtl() {
-        return ttl;
-    }
-
     /** Runs shortly after startup and then every 30 minutes. */
     @Scheduled(initialDelay = 60_000, fixedDelay = 30 * 60_000)
     public void deleteExpiredFiles() {

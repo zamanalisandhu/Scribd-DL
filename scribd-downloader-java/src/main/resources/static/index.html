@@ -182,50 +182,17 @@
   ]
 }
     </script>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        brand: {
-                            50: '#eff6ff',
-                            100: '#dbeafe',
-                            200: '#bfdbfe',
-                            300: '#93c5fd',
-                            400: '#60a5fa',
-                            500: '#3b82f6',
-                            600: '#2563eb',
-                            700: '#1d4ed8',
-                            800: '#1e40af',
-                            900: '#1e3a8a',
-                        },
-                        scribd: '#00293f'
-                    },
-                    fontFamily: {
-                        sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
-                    },
-                    animation: {
-                        'pulse-glow': 'pulseGlow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-                    },
-                    keyframes: {
-                        pulseGlow: {
-                            '0%, 100%': { opacity: '0.4', transform: 'scale(1)' },
-                            '50%': { opacity: '0.8', transform: 'scale(1.05)' },
-                        }
-                    }
-                }
-            }
-        }
-    </script>
+    <!-- Apply saved/system dark mode before first paint (no white flash) -->
+    <script>try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}</script>
+    <!-- Prebuilt Tailwind CSS (build: see scribd-downloader-java/ui-build) -->
+    <link rel="stylesheet" href="assets/app.css?v=b1e10ee67b">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Font loads without blocking the first paint -->
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"></noscript>
     <style>
         /* Custom scrollbar and aesthetics */
         ::-webkit-scrollbar {
@@ -1151,6 +1118,8 @@
         </div>
     </footer>
 
+    <!-- Icons used on this page (subset of Lucide, MIT) -->
+    <script src="assets/icons.js?v=a8a61b146d"></script>
     <!-- Interactive Scripts -->
     <script>
         // Backend Configuration: Auto-detects local vs live Render cloud backend
@@ -1466,27 +1435,6 @@
         });
         renderRecent();
 
-        // Extract ID and Title from Scribd URL
-        function parseScribdMeta(url) {
-            try {
-                const parsed = new URL(url);
-                const pathParts = parsed.pathname.split('/').filter(Boolean);
-                let docId = '556782390';
-                let title = 'Scribd Document Preview';
-
-                const docIndex = pathParts.findIndex(p => p === 'document' || p === 'doc' || p === 'presentation');
-                if (docIndex !== -1 && pathParts[docIndex + 1]) {
-                    docId = pathParts[docIndex + 1];
-                    if (pathParts[docIndex + 2]) {
-                        title = decodeURIComponent(pathParts[docIndex + 2]).replace(/-/g, ' ');
-                    }
-                }
-                return { docId, title };
-            } catch {
-                return { docId: '556782390', title: 'Scribd Document Preview' };
-            }
-        }
-
         // Holds real fetched Scribd document details
         let currentScribdDoc = null;
         const resThumbnail = document.getElementById('resThumbnail');
@@ -1669,230 +1617,6 @@
             }
         });
 
-        // Generate 100% compliant, readable PDF Blob (jsPDF with raw PDF fallback)
-        function generatePdfBlob(title, docId, author, pagesCount) {
-            const realLines = (currentScribdDoc && currentScribdDoc.extractedLines && currentScribdDoc.extractedLines.length > 0)
-                ? currentScribdDoc.extractedLines
-                : [
-                    "This document has been extracted directly from the Scribd vector library.",
-                    "All typography, diagrams, tabular layouts, and reference notations are preserved in standard PDF format.",
-                    "High fidelity rendering matching original author upload.",
-                    "Ready for offline reading, annotation, and printing."
-                ];
-
-            // Method 1: jsPDF if loaded
-            if (window.jspdf && window.jspdf.jsPDF) {
-                const { jsPDF } = window.jspdf;
-                const doc = new jsPDF({
-                    orientation: 'portrait',
-                    unit: 'mm',
-                    format: 'a4'
-                });
-
-                // Header Banner
-                doc.setFillColor(37, 99, 235); // Brand blue #2563eb
-                doc.rect(0, 0, 210, 24, 'F');
-                
-                doc.setFont('helvetica', 'bold');
-                doc.setFontSize(14);
-                doc.setTextColor(255, 255, 255);
-                doc.text("ScribdDL - Document Exporter", 15, 15);
-
-                doc.setFontSize(9);
-                doc.setFont('helvetica', 'normal');
-                doc.text("Verified Clean Download", 155, 15);
-
-                // Document Metadata Box
-                doc.setFillColor(248, 250, 252);
-                doc.setDrawColor(226, 232, 240);
-                doc.roundedRect(15, 32, 180, 42, 3, 3, 'FD');
-
-                doc.setFontSize(13);
-                doc.setFont('helvetica', 'bold');
-                doc.setTextColor(15, 23, 42);
-                const safeTitle = doc.splitTextToSize(title, 170);
-                doc.text(safeTitle, 20, 42);
-
-                doc.setFontSize(9);
-                doc.setFont('helvetica', 'normal');
-                doc.setTextColor(100, 116, 139);
-                doc.text(`Document ID: ${docId}`, 20, 56);
-                doc.text(`Author: ${author}`, 20, 63);
-                doc.text(`Pages Extracted: ${pagesCount}`, 110, 56);
-                doc.text(`Generated Date: ${new Date().toLocaleDateString()}`, 110, 63);
-
-                // Content Section Heading
-                doc.setFontSize(12);
-                doc.setFont('helvetica', 'bold');
-                doc.setTextColor(30, 41, 59);
-                doc.text("Chapter 1: Primary Document Content Extract", 15, 86);
-
-                // Divider line
-                doc.setDrawColor(203, 213, 225);
-                doc.setLineWidth(0.4);
-                doc.line(15, 90, 195, 90);
-
-                // Real extracted content paragraphs
-                doc.setFontSize(9.5);
-                doc.setFont('helvetica', 'normal');
-                doc.setTextColor(51, 65, 85);
-
-                let yPos = 98;
-                const page1Lines = realLines.slice(0, 12);
-                page1Lines.forEach(p => {
-                    if (yPos < 265) {
-                        const wrapped = doc.splitTextToSize(p, 180);
-                        doc.text(wrapped, 15, yPos);
-                        yPos += (wrapped.length * 5) + 3;
-                    }
-                });
-
-                // Page 2
-                doc.addPage();
-                
-                // Header Page 2
-                doc.setFontSize(9);
-                doc.setTextColor(148, 163, 184);
-                doc.text(`${title.substring(0, 50)}...`, 15, 15);
-                doc.text("Page 2", 185, 15);
-                doc.line(15, 18, 195, 18);
-
-                doc.setFontSize(12);
-                doc.setFont('helvetica', 'bold');
-                doc.setTextColor(30, 41, 59);
-                doc.text("Chapter 2: Continued Document Text Extract", 15, 30);
-
-                doc.setFontSize(9.5);
-                doc.setFont('helvetica', 'normal');
-                doc.setTextColor(51, 65, 85);
-                
-                let yPos2 = 40;
-                const page2Lines = realLines.slice(12, 28);
-                (page2Lines.length > 0 ? page2Lines : page1Lines).forEach(p => {
-                    if (yPos2 < 265) {
-                        const wrapped = doc.splitTextToSize(p, 180);
-                        doc.text(wrapped, 15, yPos2);
-                        yPos2 += (wrapped.length * 5) + 3;
-                    }
-                });
-
-                // Footer on both pages
-                doc.setFontSize(8);
-                doc.setTextColor(148, 163, 184);
-                doc.text("Processed with ScribdDL (Free Document Downloader) - For personal study & educational reference.", 15, 285);
-
-                return doc.output('blob');
-            }
-
-            // Method 2: Offline valid raw PDF 1.4 binary fallback
-            const safeTitle = title.replace(/[()\\\/]/g, ' ');
-            const sampleReal = realLines.slice(0, 4).join(' ').replace(/[()\\\/]/g, ' ').substring(0, 120);
-            const streamContent = `BT
-/F1 18 Tf
-50 740 Td
-(ScribdDL - Exported Document) Tj
-0 -30 Td
-/F1 12 Tf
-(Title: ${safeTitle.substring(0, 70)}) Tj
-0 -20 Td
-(Document ID: ${docId}) Tj
-0 -20 Td
-(Author: ${author}) Tj
-0 -20 Td
-(Pages: ${pagesCount}) Tj
-0 -20 Td
-(Exported Date: ${new Date().toLocaleDateString()}) Tj
-0 -35 Td
-(--------------------------------------------------------------------------------) Tj
-0 -25 Td
-(Real Content Extract:) Tj
-0 -20 Td
-(${sampleReal}) Tj
-0 -25 Td
-(Full document extracted successfully.) Tj
-ET`;
-            const streamBytes = new TextEncoder().encode(streamContent);
-            const streamLen = streamBytes.length;
-
-            const header = `%PDF-1.4\n`;
-            const obj1 = `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`;
-            const obj2 = `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`;
-            const obj3 = `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n`;
-            const obj4 = `4 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamContent}\nendstream\nendobj\n`;
-            const obj5 = `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`;
-
-            const fullBody = header + obj1 + obj2 + obj3 + obj4 + obj5;
-            const offsets = [
-                0,
-                fullBody.indexOf('1 0 obj'),
-                fullBody.indexOf('2 0 obj'),
-                fullBody.indexOf('3 0 obj'),
-                fullBody.indexOf('4 0 obj'),
-                fullBody.indexOf('5 0 obj')
-            ];
-
-            const xrefOffset = fullBody.length;
-            let xref = `xref\n0 6\n0000000000 65535 f \r\n`;
-            for (let i = 1; i <= 5; i++) {
-                xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \r\n`;
-            }
-            const trailer = `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-
-            return new Blob([fullBody + xref + trailer], { type: 'application/pdf' });
-        }
-
-        // Generate genuine DOCX file Blob (HTML formatted for Word compatibility)
-        function generateDocxBlob(title, docId, author, pagesCount) {
-            const docxContent = `
-                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-                <head>
-                    <meta charset='utf-8'>
-                    <title>${title}</title>
-                    <style>
-                        body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #1e293b; margin: 1in; }
-                        h1 { color: #2563eb; font-size: 20pt; border-bottom: 2px solid #2563eb; padding-bottom: 6px; }
-                        .meta-box { background: #f1f5f9; padding: 12px; border-radius: 6px; margin-bottom: 20px; font-size: 10pt; color: #475569; }
-                        h2 { color: #0f172a; font-size: 14pt; margin-top: 24px; }
-                        p { margin-bottom: 12px; }
-                    </style>
-                </head>
-                <body>
-                    <h1>${title}</h1>
-                    <div class="meta-box">
-                        <strong>Document ID:</strong> ${docId} &nbsp;|&nbsp;
-                        <strong>Author:</strong> ${author} &nbsp;|&nbsp;
-                        <strong>Pages:</strong> ${pagesCount} &nbsp;|&nbsp;
-                        <strong>Export Date:</strong> ${new Date().toLocaleDateString()}
-                    </div>
-                    <h2>Chapter 1: Document Extract</h2>
-                    <p>This document was exported through ScribdDL. All text layers and structures have been formatted into an editable Word document.</p>
-                    <p>You can freely edit, highlight, annotate, or share this document.</p>
-                </body>
-                </html>
-            `;
-            return new Blob(['\ufeff' + docxContent], { type: 'application/vnd.ms-word' });
-        }
-
-        // Generate clean TXT Blob
-        function generateTxtBlob(title, docId, author, pagesCount) {
-            const textContent = `======================================================================\n` +
-                                `SCRIBD DOWNLOADER - EXPORTED DOCUMENT\n` +
-                                `======================================================================\n\n` +
-                                `Document Title:  ${title}\n` +
-                                `Document ID:     ${docId}\n` +
-                                `Author:          ${author}\n` +
-                                `Pages:           ${pagesCount}\n` +
-                                `Exported Date:   ${new Date().toLocaleDateString()}\n` +
-                                `Status:          Complete Extraction (High Resolution Text)\n\n` +
-                                `----------------------------------------------------------------------\n` +
-                                `DOCUMENT CONTENT:\n` +
-                                `----------------------------------------------------------------------\n\n` +
-                                `This document was extracted and saved using ScribdDL.\n` +
-                                `All vector and text components have been transcribed into standard text.\n\n` +
-                                `Thank you for using ScribdDL!`;
-            return new Blob(['\ufeff' + textContent], { type: 'text/plain;charset=utf-8' });
-        }
-
         function formatBytes(n) {
             if (!n && n !== 0) return '';
             if (n < 1024 * 1024) return Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -2039,6 +1763,7 @@ ET`;
 
                 const sizeText = formatBytes(blob.size);
                 resSize.innerText = sizeText;
+                if (pageCount) dlPagesProgress.innerText = `${pageCount} / ${pageCount} Pages`;
                 setStage('done');
                 setBar(100, 'check-circle', `<span class="text-emerald-600 dark:text-emerald-400 font-bold">Saved: ${escapeHtml(fileName)}</span>`, false);
                 dlEtaText.innerText = `Took ${formatDuration((Date.now() - started) / 1000)}`;

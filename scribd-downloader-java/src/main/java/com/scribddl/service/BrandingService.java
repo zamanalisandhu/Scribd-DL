@@ -385,45 +385,16 @@ public class BrandingService {
     }
 
     private void brandDoc(File file) throws IOException {
-        if (DocxWriter.isZip(file)) {
-            // Real Word file: add a branded line at the top and a thank-you note at the end.
-            DocxWriter.injectParagraphs(file, "branded_" + name.replaceAll("[^A-Za-z0-9]", ""),
-                    List.of(new DocxWriter.Para("Downloaded from " + name + " - " + tagline + "  |  " + url,
-                            false, 18, "2563EB", false)),
-                    List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
-                                    true, 22, "0F172A", true),
-                            new DocxWriter.Para("Find more free books & documents at " + url,
-                                    false, 20, "2563EB", true)));
-            return;
+        if (!DocxWriter.isZip(file)) {
+            return; // not a Word file
         }
-        String content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-        String marker = "<!-- branded-by:" + name + " -->";
-        if (content.contains(marker)) {
-            return;
-        }
-        String banner = marker + "<p style=\"font-family:Arial,sans-serif;font-size:10pt;color:#64748b;"
-                + "border-bottom:1px solid #e2e8f0;padding-bottom:6px\">Downloaded from <b style=\"color:#2563eb\">"
-                + name + "</b> - " + tagline + " &middot; <a href=\"" + url + "\">" + host + "</a></p>";
-        String footer = "<hr><p style=\"font-family:Arial,sans-serif;font-size:10pt;color:#64748b;text-align:center\">"
-                + "Thank you for downloading with <b style=\"color:#2563eb\">" + name + "</b> - " + tagline
-                + "!<br>Find more free books &amp; documents at <a href=\"" + url + "\">" + host + "</a></p>";
-
-        String branded = content;
-        int bodyOpen = indexOfIgnoreCase(branded, "<body");
-        int bodyTagEnd = bodyOpen >= 0 ? branded.indexOf('>', bodyOpen) : -1;
-        if (bodyTagEnd >= 0) {
-            branded = branded.substring(0, bodyTagEnd + 1) + banner + branded.substring(bodyTagEnd + 1);
-        } else {
-            branded = banner + branded;
-        }
-        int bodyClose = indexOfIgnoreCase(branded, "</body>");
-        branded = bodyClose >= 0
-                ? branded.substring(0, bodyClose) + footer + branded.substring(bodyClose)
-                : branded + footer;
-        Files.writeString(file.toPath(), branded, StandardCharsets.UTF_8);
-    }
-
-    private static int indexOfIgnoreCase(String s, String needle) {
-        return s.toLowerCase(Locale.ROOT).indexOf(needle.toLowerCase(Locale.ROOT));
+        // Real Word file: add a branded line at the top and a thank-you note at the end.
+        DocxWriter.injectParagraphs(file, "branded_" + name.replaceAll("[^A-Za-z0-9]", ""),
+                List.of(new DocxWriter.Para("Downloaded from " + name + " - " + tagline + "  |  " + url,
+                        false, 18, "2563EB", false)),
+                List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
+                                true, 22, "0F172A", true),
+                        new DocxWriter.Para("Find more free books & documents at " + url,
+                                false, 20, "2563EB", true)));
     }
 }

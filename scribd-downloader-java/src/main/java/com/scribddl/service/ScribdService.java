@@ -653,38 +653,6 @@ public class ScribdService {
         return null;
     }
 
-    private BufferedImage downloadPageImage(PageItem item, String assetKey, String cookie) {
-        String primaryExt = (item.getPrimaryExt() != null ? item.getPrimaryExt() : "png");
-        List<String> extsToTry = new ArrayList<>();
-        extsToTry.add(primaryExt);
-        for (String e : Arrays.asList("png", "jpg", "webp")) {
-            if (!extsToTry.contains(e)) extsToTry.add(e);
-        }
-
-        List<String> domains = Arrays.asList("html.scribdassets.com", "html.scribd.com");
-
-        for (String domain : domains) {
-            for (String ext : extsToTry) {
-                String imgUrl = "https://" + domain + "/" + assetKey + "/images/" + item.getPage() + "-" + item.getHash() + "." + ext;
-                for (int attempt = 0; attempt < 2; attempt++) {
-                    try {
-                        HttpRequest req = buildRequest(imgUrl, cookie, Duration.ofSeconds(9));
-                        HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-                        if (resp.statusCode() == 200) {
-                            try (InputStream in = resp.body()) {
-                                BufferedImage bimg = ImageIO.read(in);
-                                if (bimg != null && bimg.getWidth() > 10) {
-                                    return bimg;
-                                }
-                            }
-                        }
-                    } catch (Exception ignored) {}
-                }
-            }
-        }
-        return null;
-    }
-
     private void addImagePageToPdf(PDDocument document, BufferedImage bufferedImage) throws IOException {
         float width = bufferedImage.getWidth();
         float height = bufferedImage.getHeight();
@@ -736,11 +704,6 @@ public class ScribdService {
             this.coverBase64 = coverBase64;
             this.totalPages = totalPages;
         }
-    }
-
-    public String fetchAndPrepareEmbedHtml(String docId, String cookie, String initialAssetKey) {
-        EmbedDocumentSession session = prepareEmbedSession(docId, cookie, initialAssetKey, 20);
-        return (session != null) ? buildChunkHtmlOnDemand(session, 1, Math.min(20, session.totalPages)) : null;
     }
 
     public EmbedDocumentSession prepareEmbedSession(String docId, String cookie, String initialAssetKey, int totalPages) {
