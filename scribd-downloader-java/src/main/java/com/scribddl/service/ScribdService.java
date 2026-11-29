@@ -52,6 +52,7 @@ public class ScribdService {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HeadlessBrowserService headlessBrowserService;
+    private final BrandingService brandingService;
     private final HttpClient httpClient;
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(16);
 
@@ -65,8 +66,9 @@ public class ScribdService {
     @Value("${scribd.default.cookie:}")
     private String defaultCookie;
 
-    public ScribdService(HeadlessBrowserService headlessBrowserService) {
+    public ScribdService(HeadlessBrowserService headlessBrowserService, BrandingService brandingService) {
         this.headlessBrowserService = headlessBrowserService;
+        this.brandingService = brandingService;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_2)
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -272,7 +274,33 @@ public class ScribdService {
         return info;
     }
 
+    /**
+     * Builds (or reuses from cache) the requested file and applies site branding to it.
+     * Branding is idempotent, so cache hits are branded once and then served as is.
+     */
     public File downloadDocument(String targetUrl, String format, String cookieStr) throws Exception {
+        File file = buildDocument(targetUrl, format, cookieStr);
+        String fmt = (format != null ? format.trim().toLowerCase() : "pdf");
+        if (brandingService.isEnabled()) {
+            String docId = extractDocId(targetUrl);
+            DocInfo info = extractDocInfo(targetUrl, cookieStr);
+            int pages = (info != null) ? info.getPageCount() : 1;
+            if (docId != null) {
+                updateProgress(docId, "rendering", pages, pages, 98, "Finalizing file...");
+            }
+            brandingService.apply(file, fmt, info != null ? info.getTitle() : null);
+            if (docId != null) {
+                updateProgress(docId, "complete", pages, pages, 100, "Your file is ready!");
+            }
+        }
+        return file;
+    }
+
+    public String brandedFileName(String safeTitle, String format) {
+        return brandingService.brandedFileName(safeTitle, format);
+    }
+
+    private File buildDocument(String targetUrl, String format, String cookieStr) throws Exception {
         String docId = extractDocId(targetUrl);
         if (docId == null) {
             throw new IllegalArgumentException("Invalid Scribd document URL");

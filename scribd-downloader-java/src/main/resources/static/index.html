@@ -1491,7 +1491,14 @@ ET`;
                 const safeName = (currentScribdDoc && currentScribdDoc.safeTitle) ? currentScribdDoc.safeTitle : 'Scribd_Document';
                 const a = document.createElement('a');
                 a.href = blobUrl;
-                a.download = `${safeName}.${format}`;
+                // Prefer the branded file name sent by the server (e.g. "Title - ScribdDL.pdf")
+                let fileName = `${safeName} - ScribdDL.${format}`;
+                const cd = res.headers.get('Content-Disposition') || '';
+                const cdMatch = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="([^"]+)"/i);
+                if (cdMatch) {
+                    try { fileName = decodeURIComponent(cdMatch[1]); } catch (e) { fileName = cdMatch[1]; }
+                }
+                a.download = fileName;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);

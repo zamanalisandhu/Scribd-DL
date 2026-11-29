@@ -19,7 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
-@CrossOrigin(origins = "*")
+@CrossOrigin(origins = "*", exposedHeaders = HttpHeaders.CONTENT_DISPOSITION)
 public class ScribdController {
 
     private final ScribdService scribdService;
@@ -122,7 +122,7 @@ public class ScribdController {
                     ? docInfo.getSafeTitle()
                     : "document_" + file.getName();
 
-            String filename = safeTitle + "." + fmt;
+            String filename = scribdService.brandedFileName(safeTitle, fmt);
             String encodedFn = URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
 
             MediaType mediaType;
