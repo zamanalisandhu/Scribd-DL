@@ -1229,16 +1229,6 @@
             if (typeof updateUrlHint === 'function') updateUrlHint();
         });
 
-        // Pasting a valid link loads the document right away
-        scribdUrlInput.addEventListener('paste', () => {
-            setTimeout(() => {
-                updateUrlHint();
-                if (isValidScribdUrl(scribdUrlInput.value)) {
-                    form.dispatchEvent(new Event('submit'));
-                }
-            }, 0);
-        });
-
         clearBtn.addEventListener('click', () => {
             scribdUrlInput.value = '';
             clearBtn.classList.add('hidden');
@@ -1257,9 +1247,6 @@
                         clearBtn.classList.remove('hidden');
                         errorAlert.classList.add('hidden');
                         updateUrlHint();
-                        if (isValidScribdUrl(scribdUrlInput.value)) {
-                            form.dispatchEvent(new Event('submit'));
-                        }
                     }
                 } else {
                     const pasted = prompt("Paste your Scribd URL here:");
@@ -1287,7 +1274,8 @@
                 scribdUrlInput.value = sampleUrl;
                 clearBtn.classList.remove('hidden');
                 errorAlert.classList.add('hidden');
-                form.dispatchEvent(new Event('submit'));
+                updateUrlHint();
+                document.getElementById('submitBtn').focus();
             });
         });
 
@@ -1422,7 +1410,7 @@
                     clearBtn.classList.remove('hidden');
                     updateUrlHint();
                     window.scrollTo({ top: form.getBoundingClientRect().top + window.scrollY - 100, behavior: 'smooth' });
-                    form.dispatchEvent(new Event('submit'));
+                    document.getElementById('submitBtn').focus({ preventScroll: true });
                 });
                 row.append(thumb, info, again);
                 recentList.appendChild(row);
