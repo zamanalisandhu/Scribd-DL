@@ -420,7 +420,10 @@ public class ScribdService {
         }
 
         // 4. PDF TIER 1: Authentic Headless Browser Rendering with On-Demand Chunking (1:1 Vector PDF)
-        if (pageCount <= 250 && headlessBrowserService.isAvailable()) {
+        // No page cap: chunks are rendered one at a time and buffered on disk, and the merge is linear,
+        // so long books render fine. The image stitcher below only has page backgrounds (text pages
+        // come out blank), so it must stay a last resort.
+        if (headlessBrowserService.isAvailable()) {
             updateProgress(docId, "rendering", 0, pageCount, 10, "Preparing 1:1 vector layout (" + pageCount + " pages)...");
             EmbedDocumentSession session = prepareEmbedSession(docId, effectiveCookie, docInfo.getAssetKey(), pageCount);
             if (session != null) {
@@ -436,24 +439,11 @@ public class ScribdService {
                     int pct = 15 + (int) (((c + 1) / (double) totalChunks) * 80);
                     updateProgress(docId, "rendering", endP, pageCount, pct, "Rendering vector pages " + endP + "/" + pageCount + "...");
 
-                    String chunkHtml = buildChunkHtmlOnDemand(session, startP, endP);
-                    byte[] chunkPdf = (chunkHtml != null) ? headlessBrowserService.renderHtmlToPdf(chunkHtml, docId + "_part" + (c + 1), chunkPages) : null;
-                    chunkHtml = null; // Free memory immediately
-
-                    if (chunkPdf != null && chunkPdf.length > 500) {
-                        try {
-                            File tempPdf = File.createTempFile("scribd_chunk_" + docId + "_" + (c + 1) + "_", ".pdf");
-                            Files.write(tempPdf.toPath(), chunkPdf);
-                            tempChunkPdfs.add(tempPdf);
-                            chunkPdf = null; // Free memory immediately
-                            System.gc();
-                        } catch (IOException e) {
-                            log.warn("Failed to write chunk PDF to disk for doc {}: {}", docId, e.getMessage());
-                            allSucceeded = false;
-                            break;
-                        }
+                    File tempPdf = renderChunkResilient(session, docInfo, effectiveCookie, docId, startP, endP);
+                    if (tempPdf != null) {
+                        tempChunkPdfs.add(tempPdf);
                     } else {
-                        log.warn("Chunk {} failed for doc {}", c + 1, docId);
+                        log.warn("Chunk {} (pages {}-{}) failed for doc {} even after self-healing", c + 1, startP, endP, docId);
                         allSucceeded = false;
                         break;
                     }
@@ -619,6 +609,114 @@ public class ScribdService {
         }
     }
 
+    /**
+     * Renders pages startP..endP to a temp PDF and heals failures instead of giving up on the whole document:
+     * 1. render the chunk and verify every page that has text in the source still has text in the PDF;
+     * 2. on failure, render it again;
+     * 3. still failing: render page by page, and only a page that cannot be rendered at all falls back to
+     *    its page image. A document never silently ends up with blank pages.
+     */
+    private File renderChunkResilient(EmbedDocumentSession session, DocInfo docInfo, String cookie,
+                                      String docId, int startP, int endP) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            byte[] pdf = renderVerified(session, docId, startP, endP, false);
+            if (pdf != null) return writeTempPdf(docId, startP, pdf);
+            log.info("Self-heal: re-rendering pages {}-{} of doc {} (attempt {} failed)", startP, endP, docId, attempt);
+        }
+
+        List<File> parts = new ArrayList<>();
+        try {
+            for (int p = startP; p <= endP; p++) {
+                byte[] pdf = renderVerified(session, docId, p, p, false);
+                if (pdf == null) pdf = renderVerified(session, docId, p, p, true);
+                if (pdf == null) {
+                    log.warn("Self-heal: page {} of doc {} could not be rendered; using its page image", p, docId);
+                    pdf = imagePagePdf(docInfo, cookie, p);
+                }
+                if (pdf == null) return null;
+                parts.add(writeTempPdf(docId, p, pdf));
+            }
+            if (parts.size() == 1) return parts.remove(0);
+            File out = File.createTempFile("scribd_chunk_" + docId + "_" + startP + "_healed_", ".pdf");
+            PDFMergerUtility merger = new PDFMergerUtility();
+            for (File f : parts) merger.addSource(f);
+            merger.setDestinationFileName(out.getAbsolutePath());
+            merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache(), CompressParameters.NO_COMPRESSION);
+            return out;
+        } catch (Exception e) {
+            log.warn("Self-heal failed for pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
+            return null;
+        } finally {
+            for (File f : parts) {
+                try { f.delete(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /**
+     * Renders a page range with headless Chrome. Unless lenient, the result is rejected when a page
+     * that has text in the source comes out without any text (lost content).
+     */
+    private byte[] renderVerified(EmbedDocumentSession session, String docId, int startP, int endP, boolean lenient) {
+        String html = buildChunkHtmlOnDemand(session, startP, endP);
+        if (html == null) return null;
+        int expected = endP - startP + 1;
+        byte[] pdf = headlessBrowserService.renderHtmlToPdf(html, docId + "_p" + startP, expected);
+        if (pdf == null || pdf.length <= 500 || lenient) return pdf;
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            if (doc.getNumberOfPages() != expected) return pdf; // layout split pages differently; nothing to compare
+            PDFTextStripper stripper = new PDFTextStripper();
+            for (int i = 0; i < expected; i++) {
+                int srcPage = startP + i;
+                if (!session.textPages.contains(srcPage)) continue;
+                stripper.setStartPage(i + 1);
+                stripper.setEndPage(i + 1);
+                if (stripper.getText(doc).isBlank()) {
+                    log.warn("Verify: page {} of doc {} has text in the source but rendered without text", srcPage, docId);
+                    return null;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Verify: could not read rendered pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
+            return null;
+        }
+        return pdf;
+    }
+
+    private static File writeTempPdf(String docId, int startP, byte[] pdf) {
+        try {
+            File f = File.createTempFile("scribd_chunk_" + docId + "_" + startP + "_", ".pdf");
+            Files.write(f.toPath(), pdf);
+            return f;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Last resort for a single page: a one-page PDF made from Scribd's page image. */
+    private byte[] imagePagePdf(DocInfo docInfo, String cookie, int pageNum) {
+        List<PageItem> items = docInfo.getPageImages();
+        if (items == null || docInfo.getAssetKey() == null) return null;
+        for (PageItem item : items) {
+            if (item.getPage() != pageNum) continue;
+            File img = downloadPageImageToFile(item, docInfo.getAssetKey(), cookie);
+            if (img == null) return null;
+            try (PDDocument doc = new PDDocument()) {
+                BufferedImage bi = ImageIO.read(img);
+                if (bi == null) return null;
+                addImagePageToPdf(doc, bi);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                doc.save(bos);
+                return bos.toByteArray();
+            } catch (IOException e) {
+                return null;
+            } finally {
+                img.delete();
+            }
+        }
+        return null;
+    }
+
     private File downloadPageImageToFile(PageItem item, String assetKey, String cookie) {
         List<String> extsToTry = new ArrayList<>(Arrays.asList("jpg", "png", "webp"));
         if (item.getPrimaryExt() != null && !item.getPrimaryExt().isBlank() && !extsToTry.contains(item.getPrimaryExt())) {
@@ -690,6 +788,8 @@ public class ScribdService {
         public final Map<Integer, String> jsonpMap;
         public final String coverBase64;
         public final int totalPages;
+        /** Pages whose source carries real text; used to verify the rendered PDF did not lose it. */
+        public final Set<Integer> textPages = ConcurrentHashMap.newKeySet();
 
         public EmbedDocumentSession(String docId, String assetKey, String cookie, String headPart, String footPart,
                                     Map<Integer, String> pageShells, Map<Integer, String> jsonpMap,
@@ -1025,12 +1125,18 @@ public class ScribdService {
         try {
             // 1. Fetch only the JSONP pages needed for this specific chunk (at most 10 pages)
             Map<Integer, String> chunkJsonps = new ConcurrentHashMap<>();
+            // Self-healing fetch: a page whose content never arrives would render blank, so missing pages
+            // are retried in rounds with a growing pause, and the chunk fails loudly if any stay missing.
+            for (int round = 0; round < 4; round++) {
             List<CompletableFuture<Void>> futs = new ArrayList<>();
+            if (round > 0) {
+                try { Thread.sleep(1500L * round); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
 
             for (int p = startP; p <= endP; p++) {
                 final int pageNum = p;
                 final String hashVal = session.jsonpMap.get(p);
-                if (hashVal != null && session.assetKey != null) {
+                if (hashVal != null && session.assetKey != null && !chunkJsonps.containsKey(p)) {
                     futs.add(CompletableFuture.runAsync(() -> {
                         for (String domain : Arrays.asList("html.scribdassets.com", "html.scribd.com")) {
                             for (int attempt = 0; attempt < 2; attempt++) {
@@ -1072,8 +1178,17 @@ public class ScribdService {
                 }
             }
 
-            if (!futs.isEmpty()) {
-                CompletableFuture.allOf(futs.toArray(new CompletableFuture[0])).join();
+            if (futs.isEmpty()) {
+                break;
+            }
+            CompletableFuture.allOf(futs.toArray(new CompletableFuture[0])).join();
+            }
+
+            for (int p = startP; p <= endP; p++) {
+                if (session.jsonpMap.get(p) != null && session.assetKey != null && !chunkJsonps.containsKey(p)) {
+                    log.warn("Page {} of doc {} could not be fetched after retries; failing chunk {}-{}", p, session.docId, startP, endP);
+                    return null;
+                }
             }
 
             // 2. Assemble ONLY the pages of this chunk
@@ -1096,6 +1211,9 @@ public class ScribdService {
                                  .replaceAll("orig=[\"']https://", "src=\"https://")
                                  .replaceAll("orig=[\"']//", "src=\"https://")
                                  .replace("html.scribd.com", "html.scribdassets.com");
+                    if (hasRealText(shell)) {
+                        session.textPages.add(p);
+                    }
                     chunkBody.append(shell).append("\n");
                 }
             }
@@ -1105,6 +1223,19 @@ public class ScribdService {
             log.warn("Failed to build chunk HTML for doc {} (pages {}-{}): {}", session.docId, startP, endP, e.getMessage());
             return null;
         }
+    }
+
+    private static final Pattern TEXT_RUN = Pattern.compile("<span[^>]*class=[\"']a[\"'][^>]*>([^<]+)<");
+
+    /** True when the page HTML has at least a few visible text characters in Scribd's text runs. */
+    static boolean hasRealText(String pageHtml) {
+        Matcher m = TEXT_RUN.matcher(pageHtml);
+        int chars = 0;
+        while (m.find()) {
+            chars += m.group(1).replace("&nbsp;", "").replaceAll("\\s+", "").length();
+            if (chars >= 20) return true;
+        }
+        return false;
     }
 
     /** Decompresses the body when it starts with the gzip magic bytes; otherwise returns it unchanged. */
