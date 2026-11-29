@@ -64,12 +64,22 @@ public class BrandingService {
     public BrandingService(@Value("${scribd.brand.enabled:true}") boolean enabled,
                            @Value("${scribd.brand.name:ScribdDL}") String name,
                            @Value("${scribd.brand.tagline:Free Downloader}") String tagline,
-                           @Value("${scribd.brand.url:https://scribd-dl.onrender.com}") String url) {
+                           @Value("${scribd.brand.url:}") String url) {
         this.enabled = enabled;
         this.name = name.trim();
         this.tagline = tagline.trim();
         this.url = url.trim();
         this.host = this.url.replaceFirst("^https?://", "").replaceAll("/+$", "");
+    }
+
+    /** No site address configured (e.g. running locally): brand without a link, never a dead one. */
+    private boolean hasUrl() {
+        return !url.isEmpty();
+    }
+
+    /** sep + url when a site address is configured, otherwise empty. */
+    private String urlSuffix(String sep) {
+        return hasUrl() ? sep + url : "";
     }
 
     public boolean isEnabled() {
@@ -129,9 +139,9 @@ public class BrandingService {
                     info.setTitle(title);
                 }
                 info.setCreator(name + " - " + tagline);
-                info.setProducer(name + " (" + url + ")");
-                info.setSubject("Downloaded with " + name + " - " + tagline + ": " + url);
-                info.setKeywords(name + ", " + tagline + ", " + host);
+                info.setProducer(name + (hasUrl() ? " (" + url + ")" : ""));
+                info.setSubject("Downloaded with " + name + " - " + tagline + urlSuffix(": "));
+                info.setKeywords(name + ", " + tagline + (hasUrl() ? ", " + host : ""));
                 info.setCustomMetadataValue(BRANDED_KEY, name);
 
                 // Incremental save appends only the new/changed objects (badges, links, end page, metadata)
@@ -158,7 +168,8 @@ public class BrandingService {
         float height = logoSize + 2 * 3f * f;
         String s1 = "Downloaded from ";
         String s2 = name;
-        String s3 = "  ·  " + host;
+        // Plain ASCII separator: Helvetica's middle dot has no Unicode mapping and copied out as U+FFFD.
+        String s3 = hasUrl() ? "  |  " + host : "";
         float textW = width(regular, s1, fontSize) + width(bold, s2, fontSize) + width(regular, s3, fontSize);
         float badgeW = pad + logoSize + 4f * f + textW + pad + 2f * f;
 
@@ -260,6 +271,7 @@ public class BrandingService {
             float thanksY = lineY - 6 * u - thanksSize;
             centered(cs, bold, thanksSize, TEXT_DARK, "Thank you for downloading!", cx, thanksY);
             float moreY = thanksY - 4 * u - bodySize;
+            if (hasUrl()) {
             centered(cs, regular, bodySize, TEXT_MUTED, "Find more free books & documents at", cx, moreY);
 
             float urlY = moreY - 3.5f * u - urlSize;
@@ -272,6 +284,7 @@ public class BrandingService {
             cs.stroke();
             addLink(page, new PDRectangle(cx - urlW / 2f - u, urlY - 1.5f * u, urlW + 2 * u, urlSize + 2.5f * u));
             addLink(page, new PDRectangle(cx - logo / 2f, logoY, logo, logo));
+            }
 
             centered(cs, regular, 1.8f * u, TEXT_MUTED,
                     "This file was downloaded with " + name + " - " + tagline + ".", cx, 6 * u);
@@ -349,6 +362,7 @@ public class BrandingService {
     }
 
     private void addLink(PDPage page, PDRectangle rect) throws IOException {
+        if (!hasUrl()) return;
         PDAnnotationLink link = new PDAnnotationLink();
         link.setRectangle(rect);
         PDBorderStyleDictionary border = new PDBorderStyleDictionary();
@@ -367,7 +381,7 @@ public class BrandingService {
     // ---------------------------------------------------------------- TXT / DOC
 
     private String headerLine() {
-        return "Downloaded from " + name + " - " + tagline + " | " + url;
+        return "Downloaded from " + name + " - " + tagline + urlSuffix(" | ");
     }
 
     private void brandTxt(File file) throws IOException {
@@ -380,7 +394,7 @@ public class BrandingService {
         String branded = "﻿" + header + "\n\n" + body.stripTrailing() + "\n\n"
                 + "------------------------------------------------------------\n"
                 + "Thank you for downloading with " + name + " - " + tagline + "!\n"
-                + "Find more free books & documents at " + url + "\n";
+                + (hasUrl() ? "Find more free books & documents at " + url + "\n" : "");
         Files.writeString(file.toPath(), branded, StandardCharsets.UTF_8);
     }
 
@@ -390,11 +404,14 @@ public class BrandingService {
         }
         // Real Word file: add a branded line at the top and a thank-you note at the end.
         DocxWriter.injectParagraphs(file, "branded_" + name.replaceAll("[^A-Za-z0-9]", ""),
-                List.of(new DocxWriter.Para("Downloaded from " + name + " - " + tagline + "  |  " + url,
+                List.of(new DocxWriter.Para("Downloaded from " + name + " - " + tagline + urlSuffix("  |  "),
                         false, 18, "2563EB", false)),
-                List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
-                                true, 22, "0F172A", true),
-                        new DocxWriter.Para("Find more free books & documents at " + url,
-                                false, 20, "2563EB", true)));
+                hasUrl()
+                        ? List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
+                                        true, 22, "0F172A", true),
+                                new DocxWriter.Para("Find more free books & documents at " + url,
+                                        false, 20, "2563EB", true))
+                        : List.of(new DocxWriter.Para("Thank you for downloading with " + name + " - " + tagline + "!",
+                                        true, 22, "0F172A", true)));
     }
 }

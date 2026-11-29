@@ -2,12 +2,6 @@
   "framework": null,
   "buildCommand": null,
   "outputDirectory": ".",
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://scribd-dl.onrender.com/api/:path*"
-    }
-  ],
   "headers": [
     {
       "source": "/assets/(.*)",

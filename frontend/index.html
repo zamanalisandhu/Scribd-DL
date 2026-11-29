@@ -5,48 +5,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Scribd Downloader - Free Scribd to PDF, Word & TXT | ScribdDL</title>
     <meta name="description" content="Free Scribd downloader: paste any public Scribd link and download documents and books as PDF, Word or TXT. No login, original fonts, Hindi &amp; Urdu.">
-    <link rel="canonical" href="https://scribd-dl.onrender.com/">
+    <link rel="canonical" href="/">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <meta name="theme-color" content="#2563eb">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233455e8'/%3E%3Cpath d='M19 7h-7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V11z M18 7v4a1 1 0 0 0 1 1h4 M16 21v-6 M13.5 18.5 16 21l2.5-2.5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <!-- Open Graph / social sharing -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="ScribdDL">
-    <meta property="og:url" content="https://scribd-dl.onrender.com/">
+    <meta property="og:url" content="/">
     <meta property="og:title" content="Scribd Downloader - Free Scribd to PDF, Word & TXT | ScribdDL">
     <meta property="og:description" content="Free Scribd downloader: paste any public Scribd link and download documents and books as PDF, Word or TXT. No login, original fonts, Hindi &amp; Urdu.">
-    <meta property="og:image" content="https://scribd-dl.onrender.com/og-image.png">
+    <meta property="og:image" content="/og-image.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="ScribdDL - Free Scribd Downloader to PDF, Word and TXT">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Scribd Downloader - Free Scribd to PDF, Word & TXT | ScribdDL">
     <meta name="twitter:description" content="Free Scribd downloader: paste any public Scribd link and download documents and books as PDF, Word or TXT. No login, original fonts, Hindi &amp; Urdu.">
-    <meta name="twitter:image" content="https://scribd-dl.onrender.com/og-image.png">
+    <meta name="twitter:image" content="/og-image.png">
     <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "WebSite",
-      "@id": "https://scribd-dl.onrender.com/#website",
-      "url": "https://scribd-dl.onrender.com/",
+      "@id": "/#website",
+      "url": "/",
       "name": "ScribdDL",
       "alternateName": "ScribdDL - Free Scribd Downloader",
       "inLanguage": "en"
     },
     {
       "@type": "Organization",
-      "@id": "https://scribd-dl.onrender.com/#organization",
+      "@id": "/#organization",
       "name": "ScribdDL",
-      "url": "https://scribd-dl.onrender.com/",
-      "logo": "https://scribd-dl.onrender.com/og-image.png"
+      "url": "/",
+      "logo": "/og-image.png"
     },
     {
       "@type": "WebApplication",
-      "@id": "https://scribd-dl.onrender.com/#app",
+      "@id": "/#app",
       "name": "ScribdDL - Scribd Downloader",
-      "url": "https://scribd-dl.onrender.com/",
+      "url": "/",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "Any (web browser)",
       "browserRequirements": "Requires JavaScript",
@@ -66,12 +66,12 @@
         "Works on mobile and desktop"
       ],
       "publisher": {
-        "@id": "https://scribd-dl.onrender.com/#organization"
+        "@id": "/#organization"
       }
     },
     {
       "@type": "FAQPage",
-      "@id": "https://scribd-dl.onrender.com/#faq",
+      "@id": "/#faq",
       "mainEntity": [
         {
           "@type": "Question",
@@ -1122,13 +1122,12 @@
     <script src="assets/icons.js?v=a8a61b146d"></script>
     <!-- Interactive Scripts -->
     <script>
-        // Backend Configuration: Auto-detects local vs live Render cloud backend
-        const BACKEND_URL = 'https://scribd-dl.onrender.com';
-        const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-            ? ''
-            : BACKEND_URL;
+        // Backend address. Empty = the same server that serves this page (the normal setup).
+        // Only a separately hosted frontend copy sets this (ui-build/sync_frontend.js, BACKEND_URL).
+        const BACKEND_URL = '';
+        const API_BASE = BACKEND_URL;
 
-        // Smart Auto-Wakeup: Ping Render backend as soon as user opens the site
+        // Smart Auto-Wakeup: ping a separately hosted backend as soon as the user opens the site
         window.addEventListener('DOMContentLoaded', () => {
             if (API_BASE) {
                 fetch(API_BASE + '/api/diag', { mode: 'no-cors' }).catch(() => {});

@@ -21,47 +21,53 @@ A production-ready, high-speed downloader engine and modern front-end for Scribd
 
 ## 🛠️ Tech Stack & Requirements
 
-- **Python 3.10+**
-- **FastAPI & Uvicorn** (High-throughput async backend)
-- **Headless Chromium / Chrome** (Pixel-perfect vector-to-PDF rendering)
-- **Pillow & PyPDF** (High-speed image processing & PDF validation)
+- **Java 17+** and **Maven** (Spring Boot 3 backend in `scribd-downloader-java/`)
+- **Google Chrome / Chromium** (headless, for 1:1 vector PDF rendering)
+- **PDFBox** (merging, branding and validation of PDFs)
+- **Node.js** only to rebuild the UI assets (`scribd-downloader-java/ui-build/`)
 
 ---
 
-## 🚀 Quick Start (Local Development)
+## 🚀 Quick Start (Local)
 
-### 1. Clone the repository
 ```bash
 git clone https://github.com/zamanalisandhu/Scribd-DL.git
-cd Scribd-DL
+cd Scribd-DL/scribd-downloader-java
+mvn package -DskipTests
+java -jar target/scribd-downloader-2.0.0.jar
 ```
 
-### 2. Install dependencies
-```bash
-pip install -r requirements.txt
-```
+Open `http://localhost:8080`. The same server serves the website and the `/api` endpoints.
 
-### 3. Run the backend server
-```bash
-python app.py
-```
-The server will start at `http://localhost:8080`.
+---
 
-### 4. Open the frontend
-Open `index.html` in your web browser or visit `http://localhost:8080`.
+## ⚙️ Configuration (environment variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SITE_URL` | empty | Public address, e.g. `https://scribddl.com`. Used for canonical/OG links, sitemap, robots.txt and the brand link in downloaded files. Empty = the address the site is opened from, and no link in files. |
+| `BRAND_URL` | `SITE_URL` | Override for the link printed in downloaded files. |
+| `BRAND_ENABLED`, `BRAND_NAME`, `BRAND_TAGLINE` | `true`, `ScribdDL`, `Free Downloader` | Branding of downloaded files. |
+| `RENDER_PARALLELISM`, `RENDER_CHUNK_PAGES` | auto | Chrome processes in parallel / pages per render. Auto: 1 x 6 on servers under 1.5 GB RAM, up to 4 x 12 otherwise. |
+| `CACHE_TTL_HOURS` | `24` | Generated files are deleted after this many hours. |
+| `SCRIBD_COOKIE` | empty | Optional Scribd session for direct publisher downloads. |
 
 ---
 
 ## ☁️ Deployment
 
-### Render (Docker Web Service)
-This repository includes a pre-configured `Dockerfile` and `render.yaml` with pre-installed Chromium and TTF font packages.
-1. Connect your GitHub repository to Render.
-2. Select **Web Service** -> **Docker**.
-3. (Optional) Add `SCRIBD_COOKIE` to Environment Variables if you have a Scribd account for direct S3 downloads.
+Any server that can run Java and Chrome works (a VPS such as Oracle Cloud Free or Contabo, or Docker).
+The root `Dockerfile` builds the app with Chromium and fonts included:
 
-### Vercel
-Configured via `vercel.json` and `api/index.py` for serverless API routing.
+```bash
+docker build -t scribddl .
+docker run -p 8080:8080 -e SITE_URL=https://yourdomain.com scribddl
+```
+
+Behind Nginx or Cloudflare the app reads the `X-Forwarded-*` headers, so set `SITE_URL` or forward the host correctly.
+
+The `frontend/` folder is a static copy of the UI for separate hosting (Vercel, cPanel). Build it with
+`SITE_URL=... BACKEND_URL=... npm run sync` in `scribd-downloader-java/ui-build/`; it needs a running backend.
 
 ---
 

@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: scribd-downloader
-    env: docker
-    plan: free
-    region: oregon
-    healthCheckPath: /
-    autoDeploy: true
