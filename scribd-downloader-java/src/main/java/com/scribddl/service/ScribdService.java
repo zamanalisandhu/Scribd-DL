@@ -49,6 +49,8 @@ import java.util.zip.GZIPInputStream;
 @Service
 public class ScribdService {
     private static final Logger log = LoggerFactory.getLogger(ScribdService.class);
+    /** Error code the frontend recognises: the server could not reach Scribd at all (not a missing document). */
+    public static final String SCRIBD_UNREACHABLE = "SCRIBD_UNREACHABLE";
     private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -142,12 +144,16 @@ public class ScribdService {
         String authorName = "Scribd Author";
         String thumbnailUrl = "";
         boolean oembedFound = false;
+        // Tells "Scribd is unreachable" (no response at all) apart from "document not found" (Scribd answered).
+        int scribdAnswered = 0;
+        int networkFailures = 0;
 
         // 1. Fetch oEmbed metadata
         try {
             String oembedUrl = "https://www.scribd.com/services/oembed?url=https://www.scribd.com/document/" + docId + "&format=json";
             HttpRequest req = buildRequest(oembedUrl, effectiveCookie, Duration.ofSeconds(8));
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            scribdAnswered++;
             if (resp.statusCode() == 200) {
                 oembedFound = true;
                 JsonNode root = objectMapper.readTree(MojibakeFixer.fix(resp.body()));
@@ -156,6 +162,7 @@ public class ScribdService {
                 if (root.has("thumbnail_url")) thumbnailUrl = root.get("thumbnail_url").asText("");
             }
         } catch (Exception e) {
+            if (e instanceof IOException) networkFailures++;
             log.warn("oEmbed fetch failed for doc {}: {}", docId, e.getMessage());
         }
 
@@ -178,7 +185,8 @@ public class ScribdService {
         for (String fetchUrl : urlsToTry) {
             try {
                 HttpRequest req = buildRequest(fetchUrl, effectiveCookie, Duration.ofSeconds(10));
-                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                HttpResponse<String> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                scribdAnswered++;
                 if (resp.statusCode() != 200) continue;
                 String html = MojibakeFixer.fix(resp.body());
 
@@ -260,7 +268,16 @@ public class ScribdService {
                 }
             } catch (Exception e) {
                 log.warn("Scraping endpoint {} failed for doc {}: {}", fetchUrl, docId, e.getMessage());
+                if (e instanceof IOException) networkFailures++;
+                if (scribdAnswered == 0 && networkFailures >= 2) {
+                    // Nothing from Scribd has answered: the network can't reach it, so further tries only add delay.
+                    break;
+                }
             }
+        }
+
+        if (scribdAnswered == 0 && networkFailures > 0) {
+            throw new IllegalStateException(SCRIBD_UNREACHABLE + ": could not connect to Scribd from this server (network timeout)");
         }
 
         String primaryAssetKey = assetKeys.isEmpty() ? null : assetKeys.iterator().next();
@@ -419,7 +436,7 @@ public class ScribdService {
             try {
                 String directUrl = "https://www.scribd.com/document_downloads/" + docId + "?extension=" + fmt;
                 HttpRequest req = buildRequest(directUrl, effectiveCookie, Duration.ofSeconds(12));
-                HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<byte[]> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofByteArray());
                 byte[] raw = resp.body();
                 if (raw != null && raw.length > 2000) {
                     Files.write(cachedFile.toPath(), raw);
@@ -796,7 +813,7 @@ public class ScribdService {
                 for (int attempt = 0; attempt < 2; attempt++) {
                     try {
                         HttpRequest req = buildRequest(imgUrl, cookie, Duration.ofSeconds(10));
-                        HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+                        HttpResponse<InputStream> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofInputStream());
                         if (resp.statusCode() == 200) {
                             File tempFile = File.createTempFile("sc_p" + item.getPage() + "_", "." + ext);
                             tempFile.deleteOnExit();
@@ -875,7 +892,7 @@ public class ScribdService {
         try {
             String embedUrl = "https://www.scribd.com/embeds/" + docId + "/content";
             HttpRequest req = buildRequest(embedUrl, cookie, Duration.ofSeconds(12));
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() != 200) return null;
 
             String rawHtml = MojibakeFixer.fix(resp.body());
@@ -912,7 +929,7 @@ public class ScribdService {
                     String coverUrl = mCover.group(1).replace("http://html.scribd.com", "https://html.scribdassets.com");
                     try {
                         HttpRequest creq = buildRequest(coverUrl, cookie, Duration.ofSeconds(6));
-                        HttpResponse<byte[]> cresp = httpClient.send(creq, HttpResponse.BodyHandlers.ofByteArray());
+                        HttpResponse<byte[]> cresp = sendWithDeadline(creq, HttpResponse.BodyHandlers.ofByteArray());
                         if (cresp.statusCode() == 200) {
                             coverBase64 = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(maybeGunzip(cresp.body()));
                         }
@@ -954,7 +971,7 @@ public class ScribdService {
                             String fontUrl = "https://html.scribdassets.com/" + finalAssetKey + "/fonts/" + fCode + ".woff2";
                             try {
                                 HttpRequest freq = buildRequest(fontUrl, cookie, Duration.ofSeconds(6));
-                                HttpResponse<byte[]> fresp = httpClient.send(freq, HttpResponse.BodyHandlers.ofByteArray());
+                                HttpResponse<byte[]> fresp = sendWithDeadline(freq, HttpResponse.BodyHandlers.ofByteArray());
                                 if (fresp.statusCode() == 200) {
                                     // Scribd serves fonts gzip-compressed and HttpClient does not auto-decompress.
                                     String b64 = Base64.getEncoder().encodeToString(maybeGunzip(fresp.body()));
@@ -1208,7 +1225,7 @@ public class ScribdService {
                                 try {
                                     String u = "https://" + domain + "/" + session.assetKey + "/pages/" + pageNum + "-" + hashVal + ".jsonp";
                                     HttpRequest jreq = buildRequest(u, session.cookie, Duration.ofSeconds(8));
-                                    HttpResponse<byte[]> jresp = httpClient.send(jreq, HttpResponse.BodyHandlers.ofByteArray());
+                                    HttpResponse<byte[]> jresp = sendWithDeadline(jreq, HttpResponse.BodyHandlers.ofByteArray());
                                     if (jresp.statusCode() == 200) {
                                         byte[] raw = jresp.body();
                                         String dec;
@@ -1313,6 +1330,31 @@ public class ScribdService {
             }
         }
         return raw;
+    }
+
+    /**
+     * HttpClient.send with a hard deadline. When a host never accepts the connection, two concurrent
+     * requests to it can wait on the same pending HTTP/2 connection and ignore the request timeout,
+     * which left downloads stuck for minutes. This cancels the request once timeout + 5 s have passed
+     * and reports it as an HttpTimeoutException (an IOException, i.e. a network failure).
+     */
+    private <T> HttpResponse<T> sendWithDeadline(HttpRequest req, HttpResponse.BodyHandler<T> handler) throws IOException {
+        long deadlineMs = req.timeout().map(Duration::toMillis).orElse(30_000L) + 5_000L;
+        CompletableFuture<HttpResponse<T>> future = httpClient.sendAsync(req, handler);
+        try {
+            return future.get(deadlineMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new java.net.http.HttpTimeoutException("No response from " + req.uri().getHost() + " within " + deadlineMs + " ms");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) throw io;
+            throw new IOException(cause);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("Request to " + req.uri().getHost() + " interrupted");
+        }
     }
 
     private HttpRequest buildRequest(String url, String cookie, Duration timeout) {

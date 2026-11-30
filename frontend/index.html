@@ -1320,6 +1320,10 @@
         }
         function friendlyServerError(rawMessage, status) {
             const m = (rawMessage || '').toLowerCase();
+            // Checked first: the server never got an answer from Scribd, so the document itself may be fine.
+            if (m.includes('scribd_unreachable')) {
+                return ["Can't reach Scribd", 'The server could not connect to Scribd right now. Check the internet connection (or try a VPN) and try again in a few minutes.'];
+            }
             if (m.includes('invalid scribd') || m.includes('invalid url')) {
                 return ['Invalid link', 'Please paste a link like https://www.scribd.com/document/123456789/…'];
             }
