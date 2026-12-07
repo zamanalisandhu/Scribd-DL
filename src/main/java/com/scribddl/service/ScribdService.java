@@ -53,6 +53,12 @@ public class ScribdService {
     public static final String SCRIBD_UNREACHABLE = "SCRIBD_UNREACHABLE";
     /** Marker the frontend looks for: the PDF could not be built with its text, so no file is served. */
     public static final String RENDER_FAILED = "RENDER_FAILED";
+    /** Marker the frontend looks for: the document has more pages than this server can turn into a PDF. */
+    public static final String TOO_LARGE_FOR_PDF = "TOO_LARGE_FOR_PDF";
+
+    /** Most pages built as PDF; 0 = pick from machine memory, -1 = no limit. TXT and DOCX are never limited. */
+    @Value("${scribd.pdf.max-pages:0}")
+    private int configuredPdfMaxPages;
     private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -98,6 +104,18 @@ public class ScribdService {
         if (mem < 1_500L * 1024 * 1024) return 1;
         long byMem = (mem - 1_024L * 1024 * 1024) / (600L * 1024 * 1024);
         return (int) Math.max(1, Math.min(4, Math.min(cpus, byMem)));
+    }
+
+    /**
+     * Largest PDF this machine can build without running out of memory. A 512 MB host (Render free)
+     * crashed on a 477-page book, so small machines get a limit; others are not limited.
+     */
+    int pdfMaxPages() {
+        if (configuredPdfMaxPages != 0) return configuredPdfMaxPages < 0 ? Integer.MAX_VALUE : configuredPdfMaxPages;
+        long mem = machineMemoryBytes();
+        if (mem < 1_500L * 1024 * 1024) return 150;
+        if (mem < 3_000L * 1024 * 1024) return 600;
+        return Integer.MAX_VALUE;
     }
 
     int effectiveChunkPages(int pageCount) {
@@ -353,6 +371,12 @@ public class ScribdService {
         // Looked up once per download and reused for the build, the branding and the file name.
         DocInfo info = extractDocInfo(targetUrl, cookieStr);
         int pages = Math.max(1, info.getPageCount());
+        int maxPages = pdfMaxPages();
+        if ("pdf".equals(fmt) && pages > maxPages
+                && !((cookieStr == null || cookieStr.isBlank()) && cachedFileFor(docId, fmt).length() > 1000)) {
+            throw new IllegalStateException(TOO_LARGE_FOR_PDF + ": this document has " + pages
+                    + " pages; this server can build PDFs of up to " + maxPages + " pages");
+        }
 
         // A file already built for this document is served without waiting in the download line.
         boolean cached = (cookieStr == null || cookieStr.isBlank()) && cachedFileFor(docId, fmt).length() > 1000;

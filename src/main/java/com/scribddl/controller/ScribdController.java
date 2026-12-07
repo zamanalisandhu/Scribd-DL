@@ -148,6 +148,10 @@ public class ScribdController {
                     .header(HttpHeaders.RETRY_AFTER, "120")
                     .body(DownloadQueue.SERVER_BUSY + ": " + e.getMessage());
         } catch (Exception e) {
+            String msg = String.valueOf(e.getMessage());
+            if (msg.startsWith(ScribdService.TOO_LARGE_FOR_PDF)) {
+                return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(msg);
+            }
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body("Document download failed: " + e.getMessage());
         }

@@ -11,11 +11,12 @@ PDFs are rendered with headless Google Chrome as vector pages, so text in every 
 | `GET /api/scribd?url=…` | Document info (title, pages, preview text) |
 | `GET /api/download?url=…&format=pdf\|docx\|txt` | Builds and returns the file |
 | `GET /api/progress?doc_id=…` | Build progress, including place in the download line |
-| `GET /api/health` | `{"status":"ok"}` for health checks and wake-up pings |
+| `GET /api/health` | Health check and wake-up ping; also shows whether Chrome is available and how its last run ended |
 | `GET /api/diag` | Server internals; only when `DIAG_ENABLED=true` |
 
 Errors the frontend recognises: `SCRIBD_UNREACHABLE` (server cannot reach Scribd),
-`RATE_LIMITED` (HTTP 429), `SERVER_BUSY` (HTTP 503, download line full).
+`RATE_LIMITED` (HTTP 429), `SERVER_BUSY` (HTTP 503, download line full),
+`TOO_LARGE_FOR_PDF` (HTTP 422), `RENDER_FAILED` (PDF could not be built with its text).
 
 ## Run locally
 
@@ -40,6 +41,7 @@ The API listens on `http://localhost:8080`. On Windows, `run.bat` does the same.
 | `RATE_LIMIT_INFO_PER_MINUTE` | `20` | Document lookups per IP per minute |
 | `RATE_LIMIT_DOWNLOADS_PER_10MIN` | `8` | Downloads per IP per 10 minutes |
 | `TRUSTED_PROXY_HOPS` | `1` | Proxies that add the visitor IP to `X-Forwarded-For` (Render 1, Render behind Cloudflare 2, direct 0) |
+| `PDF_MAX_PAGES` | auto | Largest PDF in pages (auto: 150 under 1.5 GB RAM, 600 under 3 GB, else no limit; `-1` = no limit). Bigger documents get `TOO_LARGE_FOR_PDF` (HTTP 422); TXT/DOCX are not limited. |
 | `RENDER_PARALLELISM` | auto | Chrome processes per download (auto from memory and CPUs) |
 | `RENDER_CHUNK_PAGES` | auto | Pages per Chrome render |
 | `CACHE_TTL_HOURS` | `24` | Generated files are deleted after this long |
@@ -51,7 +53,8 @@ The API listens on `http://localhost:8080`. On Windows, `run.bat` does the same.
 
 **Render (free):** New > Blueprint > this repo. `render.yaml` creates a free Docker web service with
 a health check. Then set `FRONTEND_ORIGIN` and `BRAND_URL` to the frontend's address.
-On 512 MB the API builds one file at a time; very large books may be slow or fail.
+On 512 MB the API builds one file at a time and PDFs up to 150 pages; larger documents can be
+downloaded as DOCX or TXT.
 
 **VPS:** install Docker, then
 
