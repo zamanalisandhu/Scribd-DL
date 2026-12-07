@@ -46,7 +46,14 @@ public class ScribdController {
     /** Liveness check for the host (Render health check, uptime monitors) and the frontend's wake-up ping. */
     @GetMapping("/api/health")
     public Map<String, Object> health() {
-        return Map.of("status", "ok");
+        // Browser state is shown so PDF problems on a host without log access can be diagnosed.
+        // It holds no secrets: the outcome of the last Chrome run and the start of its output.
+        String last = headlessBrowserService.getLastExecutionLog();
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("status", "ok");
+        map.put("browser_available", headlessBrowserService.isAvailable());
+        map.put("last_render", last == null ? "none" : last.substring(0, Math.min(last.length(), 1500)));
+        return map;
     }
 
     @GetMapping("/api/diag")
