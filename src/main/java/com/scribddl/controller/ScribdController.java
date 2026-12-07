@@ -51,7 +51,7 @@ public class ScribdController {
         String last = headlessBrowserService.getLastExecutionLog();
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("status", "ok");
-        map.put("browser_available", headlessBrowserService.isAvailable());
+        map.put("browser_available", headlessBrowserService.isDetected());
         map.put("last_render", last == null ? "none" : last.substring(0, Math.min(last.length(), 1500)));
         return map;
     }

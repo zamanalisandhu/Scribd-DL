@@ -25,23 +25,56 @@ import java.util.concurrent.TimeUnit;
 public class HeadlessBrowserService {
     private static final Logger log = LoggerFactory.getLogger(HeadlessBrowserService.class);
 
-    private final String browserPath;
+    /** How long Chrome may take to answer --version. Small hosts (e.g. 0.1 CPU) need far more than a few seconds. */
+    private static final long VERIFY_TIMEOUT_SECONDS = 45;
+    /** When no browser was found, look again this often (a slow first check must not disable PDFs for good). */
+    private static final long REDETECT_INTERVAL_MS = 60_000;
+
+    private volatile String browserPath;
+    private volatile long lastDetectMs;
+    private volatile boolean detecting = true;
+    private volatile String detectLog = "";
     private volatile String lastExecutionLog = "none";
 
     public String getLastExecutionLog() {
+        if ("none".equals(lastExecutionLog) && !detectLog.isEmpty()) return detectLog;
         return lastExecutionLog;
     }
 
     public HeadlessBrowserService() {
-        this.browserPath = detectBrowserExecutable();
+        // Checked in the background so the server starts (and answers health checks) right away;
+        // a PDF request that arrives meanwhile waits for the check to finish.
+        Thread t = new Thread(this::detect, "browser-detect");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Whether a browser has been found, without waiting for or starting a check (for health checks). */
+    public boolean isDetected() {
+        return browserPath != null;
+    }
+
+    private synchronized void detect() {
+        if (browserPath != null) return;
+        detecting = true;
+        lastDetectMs = System.currentTimeMillis();
+        try {
+            browserPath = detectBrowserExecutable();
+        } finally {
+            detecting = false;
+        }
         if (browserPath != null) {
+            detectLog = "DETECTED: " + browserPath;
             log.info("Headless browser detected and verified: {}", browserPath);
         } else {
-            log.warn("No functional headless Chrome/Edge detected. Headless PDF generation fallback will be skipped.");
+            log.warn("No functional headless Chrome/Edge detected ({}). Will look again on the next PDF request.", detectLog);
         }
     }
 
     public boolean isAvailable() {
+        if (browserPath == null && (detecting || System.currentTimeMillis() - lastDetectMs > REDETECT_INTERVAL_MS)) {
+            detect(); // waits for a check already running, or starts a new one
+        }
         return browserPath != null;
     }
 
@@ -87,9 +120,10 @@ public class HeadlessBrowserService {
     }
 
     private byte[] renderOnce(String htmlContent, String docId, int expectedPageCount, boolean[] mojibakeDetected) {
-        if (browserPath == null) {
+        if (!isAvailable()) {
             return null;
         }
+        String browserPath = this.browserPath;
 
         Path tempHtml = null;
         Path tempPdf = null;
@@ -312,22 +346,42 @@ public class HeadlessBrowserService {
                 return path;
             }
         }
+        if (detectLog.isEmpty()) detectLog = "NOT_FOUND: no Chrome, Chromium or Edge executable found";
         return null;
     }
 
     private boolean verifyBinary(String binaryPath) {
         try {
             Process process = new ProcessBuilder(binaryPath, "--version").redirectErrorStream(true).start();
-            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
-            if (finished && process.exitValue() == 0) {
-                return true;
-            } else {
+            StringBuilder out = new StringBuilder();
+            Thread drain = new Thread(() -> {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        if (out.length() < 1000) out.append(line).append(' ');
+                    }
+                } catch (Exception ignored) {}
+            });
+            drain.setDaemon(true);
+            drain.start();
+            boolean finished = process.waitFor(VERIFY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!finished) {
+                // The binary exists and started; a very slow machine is not a reason to give up on PDFs.
                 process.destroyForcibly();
-                log.warn("Binary test failed for {} with exit code {}", binaryPath, finished ? process.exitValue() : "timeout");
-                return false;
+                detectLog = "SLOW_VERIFY: " + binaryPath + " did not answer --version within " + VERIFY_TIMEOUT_SECONDS + "s; using it anyway";
+                log.warn(detectLog);
+                return true;
             }
+            drain.join(1000);
+            if (process.exitValue() == 0) {
+                return true;
+            }
+            detectLog = "VERIFY_FAILED: " + binaryPath + " exited with code " + process.exitValue() + ": " + out.toString().trim();
+            log.warn(detectLog);
+            return false;
         } catch (Exception e) {
-            log.warn("Binary verification exception for {}: {}", binaryPath, e.getMessage());
+            detectLog = "VERIFY_EXCEPTION: " + binaryPath + ": " + e.getMessage();
+            log.warn(detectLog);
             return false;
         }
     }
