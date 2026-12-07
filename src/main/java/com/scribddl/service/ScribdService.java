@@ -51,6 +51,8 @@ public class ScribdService {
     private static final Logger log = LoggerFactory.getLogger(ScribdService.class);
     /** Error code the frontend recognises: the server could not reach Scribd at all (not a missing document). */
     public static final String SCRIBD_UNREACHABLE = "SCRIBD_UNREACHABLE";
+    /** Marker the frontend looks for: the PDF could not be built with its text, so no file is served. */
+    public static final String RENDER_FAILED = "RENDER_FAILED";
     private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -370,6 +372,56 @@ public class ScribdService {
         return new DownloadResult(file, info);
     }
 
+    /** Pages of the document that carry real text on Scribd. */
+    static int sourceTextPageCount(DocInfo info) {
+        List<List<String>> pages = info.getPerPageText();
+        if (pages == null) return 0;
+        int n = 0;
+        for (List<String> lines : pages) {
+            int chars = 0;
+            for (String l : lines) chars += l.strip().length();
+            if (chars >= 20) n++;
+        }
+        return n;
+    }
+
+    /**
+     * True when the PDF lost text: fewer than half of the pages that have text on Scribd have text in
+     * the file. Lines with the brand name (the badge on every page) are ignored, and only the
+     * document's own pages are checked, not the branding page added at the end.
+     */
+    boolean missingText(PDDocument doc, DocInfo info) throws IOException {
+        int expected = sourceTextPageCount(info);
+        if (expected == 0) return false;
+        int pages = Math.min(doc.getNumberOfPages(), Math.max(1, info.getPageCount()));
+        PDFTextStripper stripper = new PDFTextStripper();
+        String brand = brandingService.name();
+        int withText = 0;
+        for (int i = 1; i <= pages; i++) {
+            stripper.setStartPage(i);
+            stripper.setEndPage(i);
+            if (hasOwnText(stripper.getText(doc), brand)) withText++;
+        }
+        return withText * 2 < expected;
+    }
+
+    static boolean hasOwnText(String pageText, String brand) {
+        int chars = 0;
+        for (String line : pageText.split("\\R")) {
+            if (line.contains("Downloaded from") || (brand != null && !brand.isBlank() && line.contains(brand))) continue;
+            chars += line.strip().length();
+        }
+        return chars >= 20;
+    }
+
+    /** A direct Scribd download must really be the requested file, not an HTML login or error page. */
+    static boolean looksLikeFormat(byte[] raw, String fmt) {
+        if ("pdf".equals(fmt)) return raw.length > 4 && raw[0] == '%' && raw[1] == 'P' && raw[2] == 'D' && raw[3] == 'F';
+        if ("docx".equals(fmt)) return raw.length > 2 && raw[0] == 'P' && raw[1] == 'K';
+        String head = new String(raw, 0, Math.min(raw.length, 200), StandardCharsets.UTF_8).stripLeading().toLowerCase();
+        return !head.startsWith("<");
+    }
+
     private File cachedFileFor(String docId, String fmt) {
         return Paths.get(cacheDirPath).resolve(docId + "_" + fmt + "." + fmt).toFile();
     }
@@ -402,9 +454,9 @@ public class ScribdService {
                 try (PDDocument checkDoc = Loader.loadPDF(cachedFile)) {
                     PDFTextStripper stripper = new PDFTextStripper();
                     String txt = stripper.getText(checkDoc).trim();
-                    // If cached PDF has 0 text while the document has extracted text, invalidate stale cache
-                    if (txt.isEmpty() && docInfo.getExtractedLines() != null && !docInfo.getExtractedLines().isEmpty()) {
-                        log.info("Invalidating stale/blank-text cached PDF for doc {}", docId);
+                    // Pages that have text on Scribd must have text in the file too (the branding badge does not count)
+                    if (missingText(checkDoc, docInfo)) {
+                        log.info("Invalidating cached PDF that lost the text of its pages for doc {}", docId);
                         validCache = false;
                         cachedFile.delete();
                     } else if (MojibakeFixer.looksLikeMojibake(txt)) {
@@ -456,7 +508,7 @@ public class ScribdService {
                 HttpRequest req = buildRequest(directUrl, effectiveCookie, Duration.ofSeconds(12));
                 HttpResponse<byte[]> resp = sendWithDeadline(req, HttpResponse.BodyHandlers.ofByteArray());
                 byte[] raw = resp.body();
-                if (raw != null && raw.length > 2000) {
+                if (raw != null && raw.length > 2000 && looksLikeFormat(raw, fmt)) {
                     Files.write(cachedFile.toPath(), raw);
                     updateProgress(docId, "complete", pageCount, pageCount, 100, "Downloaded via direct Scribd session!");
                     return cachedFile;
@@ -578,6 +630,15 @@ public class ScribdService {
                 }
             }
             log.info("Headless rendering unavailable or incomplete for doc {}. Seamlessly activating High-Res Image Stitcher.", docId);
+        }
+
+        // The image stitcher below only has page pictures, so pages with text would come out blank.
+        // For such documents, report the failure instead of serving (and caching) a blank file.
+        int sourceTextPages = sourceTextPageCount(docInfo);
+        if (sourceTextPages > 0) {
+            log.warn("Vector rendering failed for doc {} ({} of {} pages have text); not falling back to page images",
+                    docId, sourceTextPages, pageCount);
+            throw new IllegalStateException(RENDER_FAILED + ": the PDF could not be built with its text right now");
         }
 
         // 5. PDF TIER 2: Fast Parallel Image Assembly & Disk-Buffered Streaming Stitcher

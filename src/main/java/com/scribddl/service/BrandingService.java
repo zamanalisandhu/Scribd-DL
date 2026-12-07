@@ -82,6 +82,11 @@ public class BrandingService {
         return hasUrl() ? sep + url : "";
     }
 
+    /** Brand name printed on every page (the corner badge), so text checks can ignore it. */
+    public String name() {
+        return name;
+    }
+
     public boolean isEnabled() {
         return enabled;
     }
