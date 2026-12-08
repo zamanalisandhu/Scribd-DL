@@ -533,7 +533,7 @@ public class ScribdService {
         if ((cookieStr == null || cookieStr.isBlank()) && cachedFile.exists() && cachedFile.length() > 1000) {
             boolean validCache = true;
             if ("pdf".equals(fmt)) {
-                try (PDDocument checkDoc = Loader.loadPDF(cachedFile)) {
+                try (PDDocument checkDoc = Loader.loadPDF(cachedFile, IOUtils.createTempFileOnlyStreamCache())) {
                     PDFTextStripper stripper = new PDFTextStripper();
                     String txt = stripper.getText(checkDoc).trim();
                     // Pages that have text on Scribd must have text in the file too (the branding badge does not count)
@@ -868,6 +868,27 @@ public class ScribdService {
         for (int attempt = 1; attempt <= 2; attempt++) {
             byte[] pdf = renderVerified(session, docId, startP, endP, false);
             if (pdf != null) return writeTempPdf(docId, startP, pdf);
+            if (headlessBrowserService.lastRenderStoppedForMemory() && endP > startP) {
+                // Chrome was stopped near the server's memory limit: print this part as two smaller halves.
+                int mid = (startP + endP) / 2;
+                log.warn("Memory: printing pages {}-{} of doc {} as {}-{} and {}-{}", startP, endP, docId, startP, mid, mid + 1, endP);
+                File first = renderChunkResilient(session, docInfo, cookie, docId, startP, mid);
+                if (first == null) return null;
+                File second = renderChunkResilient(session, docInfo, cookie, docId, mid + 1, endP);
+                if (second == null) {
+                    first.delete();
+                    return null;
+                }
+                try {
+                    return mergeToTemp(docId, startP, List.of(first, second));
+                } catch (IOException e) {
+                    log.warn("Memory: could not join pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
+                    return null;
+                } finally {
+                    first.delete();
+                    second.delete();
+                }
+            }
             log.info("Self-heal: re-rendering pages {}-{} of doc {} (attempt {} failed)", startP, endP, docId, attempt);
         }
 
@@ -884,12 +905,7 @@ public class ScribdService {
                 parts.add(writeTempPdf(docId, p, pdf));
             }
             if (parts.size() == 1) return parts.remove(0);
-            File out = File.createTempFile("scribd_chunk_" + docId + "_" + startP + "_healed_", ".pdf");
-            PDFMergerUtility merger = new PDFMergerUtility();
-            for (File f : parts) merger.addSource(f);
-            merger.setDestinationFileName(out.getAbsolutePath());
-            merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache(), CompressParameters.NO_COMPRESSION);
-            return out;
+            return mergeToTemp(docId, startP, parts);
         } catch (Exception e) {
             log.warn("Self-heal failed for pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
             return null;
@@ -898,6 +914,16 @@ public class ScribdService {
                 try { f.delete(); } catch (Exception ignored) {}
             }
         }
+    }
+
+    /** Joins chunk PDFs (in order) into a new temp file; the parts are left for the caller to delete. */
+    private static File mergeToTemp(String docId, int startP, List<File> parts) throws IOException {
+        File out = File.createTempFile("scribd_chunk_" + docId + "_" + startP + "_joined_", ".pdf");
+        PDFMergerUtility merger = new PDFMergerUtility();
+        for (File f : parts) merger.addSource(f);
+        merger.setDestinationFileName(out.getAbsolutePath());
+        merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache(), CompressParameters.NO_COMPRESSION);
+        return out;
     }
 
     /**

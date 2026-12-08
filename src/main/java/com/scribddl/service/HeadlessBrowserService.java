@@ -4,7 +4,9 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.PDFTextStripper;
+import com.scribddl.util.MemoryGuard;
 import com.scribddl.util.MojibakeFixer;
+import org.apache.pdfbox.io.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -35,6 +37,12 @@ public class HeadlessBrowserService {
     private volatile boolean detecting = true;
     private volatile String detectLog = "";
     private volatile String lastExecutionLog = "none";
+    private final ThreadLocal<Boolean> stoppedForMemory = ThreadLocal.withInitial(() -> false);
+
+    /** Whether this thread's last render was stopped because the server was close to its memory limit. */
+    public boolean lastRenderStoppedForMemory() {
+        return stoppedForMemory.get();
+    }
 
     public String getLastExecutionLog() {
         if ("none".equals(lastExecutionLog) && !detectLog.isEmpty()) return detectLog;
@@ -106,9 +114,10 @@ public class HeadlessBrowserService {
      * every non-ASCII character is a numeric character reference, so encoding detection cannot fail.
      */
     public byte[] renderHtmlToPdf(String htmlContent, String docId, int expectedPageCount) {
+        stoppedForMemory.set(false);
         boolean[] mojibake = new boolean[1];
         byte[] pdf = renderOnce(htmlContent, docId, expectedPageCount, mojibake);
-        if (pdf == null && mojibake[0]) {
+        if (pdf == null && mojibake[0] && !stoppedForMemory.get()) {
             log.warn("Mojibake detected in rendered PDF for doc {}; auto-retrying with ASCII-safe HTML", docId);
             mojibake[0] = false;
             pdf = renderOnce(MojibakeFixer.toAsciiSafeHtml(htmlContent), docId + "_ascii", expectedPageCount, mojibake);
@@ -205,17 +214,43 @@ public class HeadlessBrowserService {
             drainThread.setDaemon(true);
             drainThread.start();
 
-            boolean finished;
+            // Wait for Chrome, and stop it early when the container gets close to its memory limit:
+            // on a small host going over the limit restarts the whole server, so only Chrome is stopped
+            // and the caller prints this part again in smaller pieces.
+            boolean finished = false;
+            boolean memoryStop = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             try {
-                finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+                while (true) {
+                    if (process.waitFor(500, TimeUnit.MILLISECONDS)) { finished = true; break; }
+                    if (System.nanoTime() > deadline) break;
+                    long[] ul = MemoryGuard.usedAndLimit();
+                    if (ul != null) {
+                        long chrome = MemoryGuard.treeRssBytes(process.toHandle());
+                        MemoryGuard.recordSample(ul[0], chrome);
+                        if (ul[0] > ul[1] - MemoryGuard.safetyMarginBytes(ul[1])) {
+                            memoryStop = true;
+                            lastExecutionLog = "MEMORY_STOP: Doc " + docId + " (" + expectedPageCount + " pages) stopped at "
+                                    + (ul[0] >> 20) + "/" + (ul[1] >> 20) + " MB, Chrome " + (chrome >> 20) + " MB";
+                            break;
+                        }
+                    }
+                }
             } catch (InterruptedException ie) {
                 // The download was cancelled (e.g. another chunk failed): never leave Chrome running.
-                process.destroyForcibly();
+                MemoryGuard.killTree(process);
                 Thread.currentThread().interrupt();
                 return null;
             }
+            if (memoryStop) {
+                MemoryGuard.killTree(process);
+                MemoryGuard.recordStop(lastExecutionLog);
+                stoppedForMemory.set(true);
+                log.warn(lastExecutionLog);
+                return null;
+            }
             if (!finished) {
-                process.destroyForcibly();
+                MemoryGuard.killTree(process);
                 lastExecutionLog = "TIMEOUT: Doc " + docId + " timed out after " + timeoutSeconds + "s. Chrome logs: " + logOutput;
                 log.warn(lastExecutionLog);
                 return null;
@@ -231,7 +266,7 @@ public class HeadlessBrowserService {
 
             File pdfFile = tempPdf.toFile();
             if (pdfFile.exists() && pdfFile.length() > 1000) {
-                try (PDDocument doc = Loader.loadPDF(pdfFile)) {
+                try (PDDocument doc = Loader.loadPDF(pdfFile, IOUtils.createTempFileOnlyStreamCache())) {
                     int actualPages = doc.getNumberOfPages();
 
                     // Validation: Page Count

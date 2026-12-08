@@ -35,7 +35,8 @@ USER app
 
 COPY --from=build /app/target/scribd-downloader-*.jar app.jar
 
-# Java takes at most 40% of the container's memory; the rest is left for Chrome.
-# (512 MB host: ~200 MB heap. 4 GB VPS: ~1.6 GB heap.)
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=40", "-XX:InitialRAMPercentage=10", "-XX:+UseSerialGC", \
-            "-XX:MaxMetaspaceSize=128m", "-Xss512k", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+
+# Java memory is picked from the container limit (see docker-entrypoint.sh):
+# 512 MB host: 160 MB heap, the rest is left for Chrome. Bigger hosts: 40% of memory.
+ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]
