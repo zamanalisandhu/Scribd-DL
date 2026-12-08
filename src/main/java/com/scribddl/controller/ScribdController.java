@@ -53,6 +53,7 @@ public class ScribdController {
         map.put("status", "ok");
         map.put("browser_available", headlessBrowserService.isDetected());
         map.put("last_render", last == null ? "none" : last.substring(0, Math.min(last.length(), 1500)));
+        map.put("last_build_timings", scribdService.lastBuildTimings());
         return map;
     }
 

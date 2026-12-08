@@ -69,6 +69,25 @@ public class ScribdService {
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(16);
 
     private final Map<String, DocInfo> metaCache = new ConcurrentHashMap<>();
+
+    /** Where the time of the last PDF build went (page data, Chrome, checks), shown by /api/health. */
+    private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
+    private volatile String lastBuildTimings = "none";
+
+    public String lastBuildTimings() {
+        return lastBuildTimings;
+    }
+
+    private void recordTiming(String docId, String step, long startNanos) {
+        long ms = (System.nanoTime() - startNanos) / 1_000_000;
+        synchronized (buildTimings) {
+            String prev = buildTimings.getOrDefault(docId, "");
+            String next = prev + (prev.isEmpty() ? "" : "; ") + step + " " + ms + "ms";
+            buildTimings.put(docId, next.length() > 1500 ? next.substring(next.length() - 1500) : next);
+            lastBuildTimings = "doc " + docId + ": " + buildTimings.get(docId);
+            if (buildTimings.size() > 5) buildTimings.remove(buildTimings.keySet().iterator().next());
+        }
+    }
     private final Map<String, ProgressInfo> progressTracker = new ConcurrentHashMap<>();
     private final Map<String, String> fontBase64Cache = new ConcurrentHashMap<>();
 
@@ -369,7 +388,10 @@ public class ScribdService {
         }
         String fmt = (format != null ? format.trim().toLowerCase() : "pdf");
         // Looked up once per download and reused for the build, the branding and the file name.
+        long tInfo = System.nanoTime();
+        synchronized (buildTimings) { buildTimings.remove(docId); }
         DocInfo info = extractDocInfo(targetUrl, cookieStr);
+        recordTiming(docId, "info", tInfo);
         int pages = Math.max(1, info.getPageCount());
         int maxPages = pdfMaxPages();
         if ("pdf".equals(fmt) && pages > maxPages
@@ -388,7 +410,9 @@ public class ScribdService {
                     File built = buildDocument(targetUrl, fmt, cookieStr, info);
                     if (brandingService.isEnabled()) {
                         updateProgress(docId, "rendering", pages, pages, 98, "Finalizing file...");
+                        long tBrand = System.nanoTime();
                         brandingService.apply(built, fmt, info.getTitle());
+                        recordTiming(docId, "branding", tBrand);
                         updateProgress(docId, "complete", pages, pages, 100, "Your file is ready!");
                     }
                     return built;
@@ -570,7 +594,9 @@ public class ScribdService {
         // come out blank), so it must stay a last resort.
         if (headlessBrowserService.isAvailable()) {
             updateProgress(docId, "rendering", 0, pageCount, 10, "Preparing 1:1 vector layout (" + pageCount + " pages)...");
+            long tPrep = System.nanoTime();
             EmbedDocumentSession session = prepareEmbedSession(docId, effectiveCookie, docInfo.getAssetKey(), pageCount);
+            recordTiming(docId, "prepare", tPrep);
             if (session != null) {
                 int chunkSize = effectiveChunkPages(pageCount);
                 int totalChunks = (int) Math.ceil((double) pageCount / chunkSize);
@@ -640,7 +666,9 @@ public class ScribdService {
                             merger.setDestinationFileName(cachedFile.getAbsolutePath());
                             // NO_COMPRESSION disables only object-stream packing; page content stays compressed.
                             // PDFBox 3.0.2's object-stream pool is O(n^2) and hangs for minutes on 150+ page merges.
+                            long tMerge = System.nanoTime();
                             merger.mergeDocuments(IOUtils.createTempFileOnlyStreamCache(), CompressParameters.NO_COMPRESSION);
+                            recordTiming(docId, "merge", tMerge);
                         }
                         updateProgress(docId, "complete", pageCount, pageCount, 100, "Complete " + pageCount + "-page vector PDF ready!");
                         return cachedFile;
@@ -843,11 +871,16 @@ public class ScribdService {
      * that has text in the source comes out without any text (lost content).
      */
     private byte[] renderVerified(EmbedDocumentSession session, String docId, int startP, int endP, boolean lenient) {
+        long t0 = System.nanoTime();
         String html = buildChunkHtmlOnDemand(session, startP, endP);
+        recordTiming(docId, "p" + startP + "-" + endP + " data", t0);
         if (html == null) return null;
         int expected = endP - startP + 1;
+        long t1 = System.nanoTime();
         byte[] pdf = headlessBrowserService.renderHtmlToPdf(html, docId + "_p" + startP, expected);
+        recordTiming(docId, "chrome", t1);
         if (pdf == null || pdf.length <= 500 || lenient) return pdf;
+        long t2 = System.nanoTime();
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             if (doc.getNumberOfPages() != expected) return pdf; // layout split pages differently; nothing to compare
             PDFTextStripper stripper = new PDFTextStripper();
@@ -865,6 +898,7 @@ public class ScribdService {
             log.warn("Verify: could not read rendered pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
             return null;
         }
+        recordTiming(docId, "check", t2);
         return pdf;
     }
 
