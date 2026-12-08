@@ -139,7 +139,7 @@ public class ScribdService {
 
     int effectiveChunkPages(int pageCount) {
         if (renderChunkPages > 0) return renderChunkPages;
-        if (machineMemoryBytes() < 1_500L * 1024 * 1024) return 24; // Chrome start-up dominates on a 0.1 CPU host (~15 s per start)
+        if (machineMemoryBytes() < 1_500L * 1024 * 1024) return 12; // measured on Render free: 12 pages ~18 s, 24 pages ~86 s (memory pressure)
         return 12;
     }
 
