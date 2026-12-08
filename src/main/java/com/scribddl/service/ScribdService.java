@@ -865,29 +865,19 @@ public class ScribdService {
      */
     private File renderChunkResilient(EmbedDocumentSession session, DocInfo docInfo, String cookie,
                                       String docId, int startP, int endP) {
+        if (endP - startP + 1 > session.memorySafePages) {
+            // An earlier part of this document needed smaller pieces to fit in memory: go straight to that size.
+            return renderInPieces(session, docInfo, cookie, docId, startP, endP, session.memorySafePages);
+        }
         for (int attempt = 1; attempt <= 2; attempt++) {
             byte[] pdf = renderVerified(session, docId, startP, endP, false);
             if (pdf != null) return writeTempPdf(docId, startP, pdf);
             if (headlessBrowserService.lastRenderStoppedForMemory() && endP > startP) {
-                // Chrome was stopped near the server's memory limit: print this part as two smaller halves.
-                int mid = (startP + endP) / 2;
-                log.warn("Memory: printing pages {}-{} of doc {} as {}-{} and {}-{}", startP, endP, docId, startP, mid, mid + 1, endP);
-                File first = renderChunkResilient(session, docInfo, cookie, docId, startP, mid);
-                if (first == null) return null;
-                File second = renderChunkResilient(session, docInfo, cookie, docId, mid + 1, endP);
-                if (second == null) {
-                    first.delete();
-                    return null;
-                }
-                try {
-                    return mergeToTemp(docId, startP, List.of(first, second));
-                } catch (IOException e) {
-                    log.warn("Memory: could not join pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
-                    return null;
-                } finally {
-                    first.delete();
-                    second.delete();
-                }
+                // Chrome was stopped near the server's memory limit: halve the piece size for the rest of the document.
+                int pieces = Math.max(1, (endP - startP + 2) / 2);
+                session.memorySafePages = Math.min(session.memorySafePages, pieces);
+                log.warn("Memory: doc {} now prints {} pages per Chrome (pages {}-{} did not fit)", docId, session.memorySafePages, startP, endP);
+                return renderInPieces(session, docInfo, cookie, docId, startP, endP, session.memorySafePages);
             }
             log.info("Self-heal: re-rendering pages {}-{} of doc {} (attempt {} failed)", startP, endP, docId, attempt);
         }
@@ -908,6 +898,28 @@ public class ScribdService {
             return mergeToTemp(docId, startP, parts);
         } catch (Exception e) {
             log.warn("Self-heal failed for pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
+            return null;
+        } finally {
+            for (File f : parts) {
+                try { f.delete(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /** Prints startP..endP as consecutive pieces of at most pieceSize pages and joins them in order. */
+    private File renderInPieces(EmbedDocumentSession session, DocInfo docInfo, String cookie,
+                                String docId, int startP, int endP, int pieceSize) {
+        List<File> parts = new ArrayList<>();
+        try {
+            for (int s = startP; s <= endP; s += pieceSize) {
+                File f = renderChunkResilient(session, docInfo, cookie, docId, s, Math.min(endP, s + pieceSize - 1));
+                if (f == null) return null;
+                parts.add(f);
+            }
+            if (parts.size() == 1) return parts.remove(0);
+            return mergeToTemp(docId, startP, parts);
+        } catch (IOException e) {
+            log.warn("Memory: could not join pages {}-{} of doc {}: {}", startP, endP, docId, e.getMessage());
             return null;
         } finally {
             for (File f : parts) {
@@ -1069,6 +1081,8 @@ public class ScribdService {
         public final int totalPages;
         /** Pages whose source carries real text; used to verify the rendered PDF did not lose it. */
         public final Set<Integer> textPages = ConcurrentHashMap.newKeySet();
+        /** Most pages one Chrome could print without nearing the memory limit (learned while building). */
+        public volatile int memorySafePages = Integer.MAX_VALUE;
 
         public EmbedDocumentSession(String docId, String assetKey, String cookie, String headPart, String footPart,
                                     Map<Integer, String> pageShells, Map<Integer, String> jsonpMap,

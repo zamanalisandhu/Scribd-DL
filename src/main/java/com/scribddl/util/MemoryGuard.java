@@ -32,28 +32,44 @@ public final class MemoryGuard {
     }
 
     static long[] usedAndLimit(Path root) {
-        // cgroup v2
-        Long limit = readLong(root.resolve("memory.max"));
+        // Counted: memory the kernel cannot free (process data, shared memory, kernel memory).
+        // Not counted: file cache, including Chrome's own program files; the kernel drops that cache
+        // before it would kill anything, so counting it stopped Chrome far too early.
+        Long limit = readLong(root.resolve("memory.max"));           // cgroup v2
         Long current = readLong(root.resolve("memory.current"));
-        Long inactive = statValue(root.resolve("memory.stat"), "inactive_file");
-        if (limit == null || current == null) {
-            // cgroup v1
+        Map<String, Long> stat = readStat(root.resolve("memory.stat"));
+        long used;
+        if (limit != null && current != null) {
+            if (stat.containsKey("anon")) {
+                long kernel = stat.containsKey("kernel") ? stat.get("kernel")
+                        : stat.getOrDefault("slab_unreclaimable", 0L) + stat.getOrDefault("kernel_stack", 0L)
+                          + stat.getOrDefault("pagetables", 0L);
+                used = stat.get("anon") + stat.getOrDefault("shmem", 0L) + kernel;
+            } else {
+                used = current - stat.getOrDefault("active_file", 0L) - stat.getOrDefault("inactive_file", 0L);
+            }
+        } else {                                                     // cgroup v1
             Path v1 = root.resolve("memory");
             limit = readLong(v1.resolve("memory.limit_in_bytes"));
             current = readLong(v1.resolve("memory.usage_in_bytes"));
-            inactive = statValue(v1.resolve("memory.stat"), "total_inactive_file");
+            stat = readStat(v1.resolve("memory.stat"));
+            if (limit == null || current == null) return null;
+            if (stat.containsKey("total_rss")) {
+                used = stat.get("total_rss") + stat.getOrDefault("total_shmem", 0L);
+            } else {
+                used = current - stat.getOrDefault("total_active_file", 0L) - stat.getOrDefault("total_inactive_file", 0L);
+            }
         }
-        if (limit == null || current == null || limit <= 0 || limit > (1L << 50)) return null;
-        long used = Math.max(0, current - (inactive == null ? 0 : inactive));
-        return new long[]{used, limit};
+        if (limit <= 0 || limit > (1L << 50)) return null;
+        return new long[]{Math.max(0, Math.min(used, current)), limit};
     }
 
     /** Stop Chrome once the container is this close to its limit. */
     public static long safetyMarginBytes(long limit) {
-        return Math.max(40L * 1024 * 1024, limit / 12); // 512 MB -> ~43 MB
+        return Math.max(64L * 1024 * 1024, limit / 8); // 512 MB -> 64 MB (room for Chrome's code pages)
     }
 
-    /** Resident memory of a process and all of its children (Linux), in bytes; 0 when unknown. */
+    /** Memory of a process and all of its children (Linux, PSS), in bytes; 0 when unknown. */
     public static long treeRssBytes(ProcessHandle root) {
         long total = rssBytes(root.pid());
         for (ProcessHandle child : (Iterable<ProcessHandle>) root.descendants()::iterator) {
@@ -62,12 +78,16 @@ public final class MemoryGuard {
         return total;
     }
 
+    /** Proportional memory (PSS: shared pages split between the processes sharing them), else RSS. */
     private static long rssBytes(long pid) {
         try {
+            for (String line : Files.readAllLines(Path.of("/proc", String.valueOf(pid), "smaps_rollup"), StandardCharsets.UTF_8)) {
+                if (line.startsWith("Pss:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+            }
+        } catch (Exception ignored) {}
+        try {
             for (String line : Files.readAllLines(Path.of("/proc", String.valueOf(pid), "status"), StandardCharsets.UTF_8)) {
-                if (line.startsWith("VmRSS:")) {
-                    return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
-                }
+                if (line.startsWith("VmRSS:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
             }
         } catch (Exception ignored) {}
         return 0;
@@ -115,12 +135,16 @@ public final class MemoryGuard {
         }
     }
 
-    private static Long statValue(Path stat, String key) {
+    private static Map<String, Long> readStat(Path stat) {
+        Map<String, Long> m = new java.util.HashMap<>();
         try {
             for (String line : Files.readAllLines(stat, StandardCharsets.UTF_8)) {
-                if (line.startsWith(key + " ")) return Long.parseLong(line.substring(key.length() + 1).trim());
+                int sp = line.indexOf(' ');
+                if (sp <= 0) continue;
+                try { m.put(line.substring(0, sp), Long.parseLong(line.substring(sp + 1).trim())); }
+                catch (NumberFormatException ignored) {}
             }
-        } catch (IOException | NumberFormatException ignored) {}
-        return null;
+        } catch (IOException ignored) {}
+        return m;
     }
 }
