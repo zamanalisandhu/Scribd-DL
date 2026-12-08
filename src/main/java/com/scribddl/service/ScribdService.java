@@ -139,7 +139,7 @@ public class ScribdService {
 
     int effectiveChunkPages(int pageCount) {
         if (renderChunkPages > 0) return renderChunkPages;
-        if (machineMemoryBytes() < 1_500L * 1024 * 1024) return pageCount > 60 ? 6 : 8;
+        if (machineMemoryBytes() < 1_500L * 1024 * 1024) return 12; // fewer Chrome starts; each costs ~5 s on a 0.1 CPU host
         return 12;
     }
 
@@ -380,6 +380,40 @@ public class ScribdService {
      * Branding is idempotent, so cache hits are branded once and then served as is.
      */
     public record DownloadResult(File file, DocInfo info) {}
+
+    private final java.util.concurrent.atomic.AtomicBoolean prebuilding = new java.util.concurrent.atomic.AtomicBoolean();
+    private final ExecutorService prebuildExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "pdf-prebuild");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * Starts building a document's PDF right after it is looked up ("Get Document"), so the work is
+     * under way (or done) by the time the visitor clicks Download; that request then waits for this
+     * build and gets the finished file. Only one prebuild runs at a time, and only when no real
+     * download is waiting, so visitors who never download cannot hold up anyone else.
+     */
+    public void prebuildPdfAsync(String targetUrl, DocInfo info) {
+        String docId = extractDocId(targetUrl);
+        if (docId == null || info == null) return;
+        if (info.getPageCount() > pdfMaxPages() || cachedFileFor(docId, "pdf").length() > 1000) return;
+        if (!downloadQueue.idle() || !prebuilding.compareAndSet(false, true)) return;
+        try {
+            prebuildExecutor.submit(() -> {
+                try {
+                    downloadDocument(targetUrl, "pdf", null);
+                    log.info("Prebuilt PDF for doc {}", docId);
+                } catch (Exception e) {
+                    log.info("Prebuild of doc {} did not finish: {}", docId, e.getMessage());
+                } finally {
+                    prebuilding.set(false);
+                }
+            });
+        } catch (Exception e) {
+            prebuilding.set(false);
+        }
+    }
 
     public DownloadResult downloadDocument(String targetUrl, String format, String cookieStr) throws Exception {
         String docId = extractDocId(targetUrl);

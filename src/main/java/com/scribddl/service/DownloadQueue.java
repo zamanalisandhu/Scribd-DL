@@ -74,6 +74,11 @@ public class DownloadQueue {
         return line.size();
     }
 
+    /** True when nobody is waiting and a build slot is free right now. */
+    public boolean idle() {
+        return line.isEmpty() && permits.availablePermits() > 0;
+    }
+
     /**
      * Runs {@code work} once it is this request's turn.
      *

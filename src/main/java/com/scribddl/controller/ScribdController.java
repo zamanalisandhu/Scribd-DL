@@ -81,13 +81,17 @@ public class ScribdController {
     @GetMapping("/api/scribd")
     public ResponseEntity<?> getScribdInfo(
             @RequestParam("url") String url,
-            @RequestParam(value = "cookie", required = false) String cookie) {
+            @RequestParam(value = "cookie", required = false) String cookie,
+            @RequestParam(value = "prepare", required = false) String prepare) {
         if (url == null || url.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Missing url parameter"));
         }
 
         try {
             DocInfo info = scribdService.extractDocInfo(url.trim(), cookie);
+            if ("pdf".equalsIgnoreCase(prepare) && (cookie == null || cookie.isBlank())) {
+                scribdService.prebuildPdfAsync(url.trim(), info);
+            }
             return ResponseEntity.ok(info);
         } catch (Exception e) {
             String msg = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
