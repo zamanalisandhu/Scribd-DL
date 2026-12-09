@@ -109,13 +109,45 @@ public class ScribdController {
         return ResponseEntity.ok(scribdService.getProgress(docId.trim()));
     }
 
+    /**
+     * Starts building a file in the background (start=1) or tells how it is going:
+     * {"state": started|running|ready|missing|failed, "error": ..., "status": ...}.
+     * When ready, the file is fetched with /api/download?via=build.
+     */
+    @GetMapping("/api/build")
+    public ResponseEntity<?> build(
+            @RequestParam("url") String url,
+            @RequestParam(value = "format", defaultValue = "pdf") String format,
+            @RequestParam(value = "start", defaultValue = "0") String start) {
+        if (url == null || url.isBlank()) {
+            return ResponseEntity.badRequest().body("Missing url parameter");
+        }
+        try {
+            ScribdService.BuildState s = scribdService.buildStatus(url.trim(), format, "1".equals(start));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("state", s.state());
+            if (s.error() != null) {
+                body.put("error", s.error());
+                body.put("status", s.status());
+            }
+            return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     @GetMapping("/api/download")
     public ResponseEntity<?> downloadDocument(
             @RequestParam("url") String url,
             @RequestParam(value = "format", defaultValue = "pdf") String format,
-            @RequestParam(value = "cookie", required = false) String cookie) {
+            @RequestParam(value = "cookie", required = false) String cookie,
+            @RequestParam(value = "via", required = false) String via) {
         if (url == null || url.isBlank()) {
             return ResponseEntity.badRequest().body("Missing url parameter");
+        }
+        // Fetching what /api/build made: only a finished file (this request is not rate-limited).
+        if ("build".equals(via) && !scribdService.isFileReady(url.trim(), format)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body("NOT_READY: the file is not built yet");
         }
 
         try {

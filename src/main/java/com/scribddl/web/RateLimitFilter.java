@@ -45,14 +45,30 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (!enabled || "OPTIONS".equalsIgnoreCase(request.getMethod())) return true;
+        return !(isLookup(request) || isDownload(request));
+    }
+
+    private static boolean isLookup(HttpServletRequest request) {
+        return request.getRequestURI().startsWith("/api/scribd");
+    }
+
+    /**
+     * Counted as a download: starting a build (/api/build?start=1), or a download that builds the file
+     * itself. Status checks (/api/build without start) and fetching a file the build already made
+     * (/api/download?via=build, refused unless the file is ready) are not counted, so one download
+     * is counted once.
+     */
+    static boolean isDownload(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return !(path.startsWith("/api/scribd") || path.startsWith("/api/download"));
+        if (path.startsWith("/api/build")) return "1".equals(request.getParameter("start"));
+        if (path.startsWith("/api/download")) return !"build".equals(request.getParameter("via"));
+        return false;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        boolean download = request.getRequestURI().startsWith("/api/download");
+        boolean download = !isLookup(request);
         int limit = download ? downloadsPer10Min : infoPerMinute;
         long windowMs = download ? 10 * 60_000L : 60_000L;
         String key = (download ? "d|" : "i|") + clientIp(request.getHeader("X-Forwarded-For"), request.getRemoteAddr(), trustedProxyHops);

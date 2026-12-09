@@ -74,6 +74,64 @@ public class ScribdService {
     private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
     private volatile String lastBuildTimings = "none";
 
+    /** A file build running in the background (started by /api/build). */
+    private final Map<String, CompletableFuture<DownloadResult>> buildJobs = new ConcurrentHashMap<>();
+    private final ExecutorService buildJobExecutor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "build-job");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** state: started | running | ready | missing | failed; for failed also the error text and HTTP status. */
+    public record BuildState(String state, String error, int status) {}
+
+    /**
+     * Starts building the file in the background (start = true) or reports how the build is going.
+     * The browser does not hold one request open for minutes while the file is built (connections
+     * with no data for that long get cut on the way); it asks here every few seconds and fetches the
+     * file once it is ready. A build lost to a server restart shows as "missing", so it can be started again.
+     */
+    public BuildState buildStatus(String targetUrl, String format, boolean start) {
+        String docId = extractDocId(targetUrl);
+        if (docId == null) throw new IllegalArgumentException("Invalid Scribd document URL");
+        String fmt = format.trim().toLowerCase();
+        String key = docId + "_" + fmt;
+        CompletableFuture<DownloadResult> job = buildJobs.get(key);
+        if (job != null) {
+            if (!job.isDone()) return new BuildState("running", null, 200);
+            buildJobs.remove(key, job);
+            try {
+                job.join();
+                return new BuildState("ready", null, 200);
+            } catch (Exception e) {
+                Throwable cause = (e instanceof java.util.concurrent.CompletionException && e.getCause() != null) ? e.getCause() : e;
+                String msg = String.valueOf(cause.getMessage());
+                if (cause instanceof DownloadQueue.BusyException) return new BuildState("failed", DownloadQueue.SERVER_BUSY + ": " + msg, 503);
+                if (msg.startsWith(TOO_LARGE_FOR_PDF)) return new BuildState("failed", msg, 422);
+                return new BuildState("failed", "Document download failed: " + msg, 500);
+            }
+        }
+        if (isFileReady(targetUrl, fmt)) return new BuildState("ready", null, 200);
+        if (!start) return new BuildState("missing", null, 200);
+        CompletableFuture<DownloadResult> created = new CompletableFuture<>();
+        CompletableFuture<DownloadResult> existing = buildJobs.putIfAbsent(key, created);
+        if (existing != null) return new BuildState("running", null, 200);
+        buildJobExecutor.execute(() -> {
+            try {
+                created.complete(downloadDocument(targetUrl, fmt, null));
+            } catch (Throwable t) {
+                created.completeExceptionally(t);
+            }
+        });
+        return new BuildState("started", null, 200);
+    }
+
+    /** Whether a finished file for this document and format is waiting in the cache. */
+    public boolean isFileReady(String targetUrl, String format) {
+        String docId = extractDocId(targetUrl);
+        return docId != null && cachedFileFor(docId, format.trim().toLowerCase()).length() > 1000;
+    }
+
     /** Persistent Chrome counters for /api/health. */
     public Map<String, Object> persistentChromeReport() {
         return ChromeCdp.report();
