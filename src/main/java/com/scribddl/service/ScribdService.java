@@ -928,6 +928,42 @@ public class ScribdService {
         }
     }
 
+    static final String TTF_PREFIX = "ttf:";
+    static final Pattern TTFS_FONT = Pattern.compile(
+            "@font-face\\s*\\{[^}]*?url\\(\\s*['\"]?data:[^;,]+;base64,([A-Za-z0-9+/=]+)['\"]?\\s*\\)[^}]*?font-family:\\s*['\"]?ff(\\d+)");
+
+    /** Fonts of older documents: one ttfs.css per group of fonts, each font inline as base64 TrueType. */
+    private Map<Integer, String> fetchTtfFonts(String assetKey, String cookie, List<Integer> fontIds) {
+        Map<Integer, String> out = new java.util.HashMap<>();
+        List<String> names = new ArrayList<>();
+        for (int fid : fontIds) names.add("ff" + fid);
+        java.util.Collections.sort(names); // same order Scribd's viewer uses
+        for (int i = 0; i < names.size(); i += 25) {
+            String url = "https://html.scribdassets.com/" + assetKey + "/"
+                    + String.join(",", names.subList(i, Math.min(names.size(), i + 25))) + "/12/ttfs.css";
+            try {
+                HttpResponse<byte[]> resp = sendWithDeadline(buildRequest(url, cookie, Duration.ofSeconds(10)),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                if (resp.statusCode() != 200) {
+                    log.warn("ttfs.css answered {} for {}", resp.statusCode(), url);
+                    continue;
+                }
+                out.putAll(parseTtfsCss(new String(maybeGunzip(resp.body()), StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                log.warn("ttfs.css failed for {}: {}", url, e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    /** Font id to base64 TrueType data, from Scribd's ttfs.css. */
+    static Map<Integer, String> parseTtfsCss(String css) {
+        Map<Integer, String> out = new java.util.HashMap<>();
+        Matcher m = TTFS_FONT.matcher(css);
+        while (m.find()) out.put(Integer.parseInt(m.group(2)), m.group(1));
+        return out;
+    }
+
     /** Joins chunk PDFs (in order) into a new temp file; the parts are left for the caller to delete. */
     private static File mergeToTemp(String docId, int startP, List<File> parts) throws IOException {
         File out = File.createTempFile("scribd_chunk_" + docId + "_" + startP + "_joined_", ".pdf");
@@ -1198,12 +1234,28 @@ public class ScribdService {
                     CompletableFuture.allOf(fontFuts.toArray(new CompletableFuture[0])).join();
                 }
 
+                // Older documents have no woff2 fonts (Scribd answers 403); their viewer loads the fonts from
+                // one "ttfs.css" file instead. Without the font the deliberately scrambled text shows as is.
+                List<Integer> missingFonts = new ArrayList<>();
+                for (int fid : allFontIds) if (!fontBase64Map.containsKey(fid)) missingFonts.add(fid);
+                if (!missingFonts.isEmpty()) {
+                    fetchTtfFonts(finalAssetKey, cookie, missingFonts).forEach((fid, b64) -> {
+                        fontBase64Map.put(fid, TTF_PREFIX + b64);
+                        fontBase64Cache.put(finalAssetKey + "_" + fid, TTF_PREFIX + b64);
+                    });
+                    for (int fid : missingFonts) {
+                        if (!fontBase64Map.containsKey(fid)) log.warn("Font ff{} of asset {} could not be loaded (woff2 and ttfs.css)", fid, finalAssetKey);
+                    }
+                }
+
                 for (int fid : allFontIds) {
                     String b64 = fontBase64Map.get(fid);
-                    String srcVal = (b64 != null) ? "data:font/woff2;base64," + b64 : ("https://html.scribdassets.com/" + assetKey + "/fonts/" + String.format("%04d", fid) + ".woff2");
+                    if (b64 == null) continue; // a link Scribd refuses would not help; that text falls back to a system font
+                    boolean ttf = b64.startsWith(TTF_PREFIX);
+                    String srcVal = ttf ? "data:font/ttf;base64," + b64.substring(TTF_PREFIX.length()) : "data:font/woff2;base64," + b64;
                     fontCss.append("@font-face {\n")
                             .append("    font-family: 'ff").append(fid).append("';\n")
-                            .append("    src: url('").append(srcVal).append("') format('woff2');\n")
+                            .append("    src: url('").append(srcVal).append("') format('").append(ttf ? "truetype" : "woff2").append("');\n")
                             .append("    font-display: swap;\n")
                             .append("}\n")
                             .append(".ff").append(fid).append(", div.ff").append(fid).append(", span.ff").append(fid).append(" {\n")
