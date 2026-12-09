@@ -128,9 +128,10 @@ public class HeadlessBrowserService {
         return pdf;
     }
 
-    /** Keep one Chrome running between chunks and documents (scribd.render.persistent-chrome, default on). */
-    @org.springframework.beans.factory.annotation.Value("${scribd.render.persistent-chrome:true}")
-    private boolean persistentChrome = true;
+    /** Keep one Chrome running between chunks and documents (scribd.render.persistent-chrome). Off by default:
+     *  on Render (Linux, 0.1 CPU) its new tabs vanished ("Session with given id not found") and every chunk fell back. */
+    @org.springframework.beans.factory.annotation.Value("${scribd.render.persistent-chrome:false}")
+    private boolean persistentChrome = false;
     /** Close the running Chrome after this long without work, to give its memory back. */
     private static final long CHROME_IDLE_MS = 90_000;
     /** Start a fresh Chrome after this many prints, so memory it never gives back cannot pile up. */
