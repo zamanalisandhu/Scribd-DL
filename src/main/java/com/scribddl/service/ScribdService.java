@@ -74,6 +74,11 @@ public class ScribdService {
     private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
     private volatile String lastBuildTimings = "none";
 
+    /** Persistent Chrome counters for /api/health. */
+    public Map<String, Object> persistentChromeReport() {
+        return ChromeCdp.report();
+    }
+
     public String lastBuildTimings() {
         return lastBuildTimings;
     }

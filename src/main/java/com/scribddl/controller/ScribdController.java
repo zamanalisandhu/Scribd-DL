@@ -55,6 +55,7 @@ public class ScribdController {
         map.put("last_render", last == null ? "none" : last.substring(0, Math.min(last.length(), 1500)));
         map.put("last_build_timings", scribdService.lastBuildTimings());
         map.put("memory", com.scribddl.util.MemoryGuard.report());
+        map.put("persistent_chrome", scribdService.persistentChromeReport());
         return map;
     }
 

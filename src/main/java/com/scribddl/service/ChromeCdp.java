@@ -45,8 +45,35 @@ final class ChromeCdp implements AutoCloseable {
     volatile long lastUsedMs = System.currentTimeMillis();
     /** Prints running right now; an idle Chrome is only closed when this is 0. */
     final AtomicInteger active = new AtomicInteger();
-    /** Longest wait for one DevTools step other than the print itself. */
+    /** Longest wait for a quick DevTools step (opening a tab, starting navigation). Loading the page,
+     *  its fonts and printing only have the overall deadline: on a 0.1-CPU host they can take a while. */
     private static final long STEP_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(30);
+    private static final java.util.Set<String> QUICK_STEPS = java.util.Set.of(
+            "Browser.getVersion", "Target.createTarget", "Target.attachToTarget", "Page.enable", "Page.navigate");
+    /** Page.loadEventFired per tab session. */
+    private final Map<String, CompletableFuture<JsonNode>> loadWaiters = new ConcurrentHashMap<>();
+
+    // Counters for /api/health.
+    private static final AtomicInteger okPrints = new AtomicInteger();
+    private static final Map<String, AtomicInteger> failures = new ConcurrentHashMap<>();
+    private static volatile String lastFailure = "none";
+    private static volatile String lastPrintTimes = "none";
+
+    static Map<String, Object> report() {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("ok_prints", okPrints.get());
+        Map<String, Integer> f = new java.util.TreeMap<>();
+        failures.forEach((k, v) -> f.put(k, v.get()));
+        m.put("failures", f);
+        m.put("last_failure", lastFailure);
+        m.put("last_print_ms", lastPrintTimes);
+        return m;
+    }
+
+    private static void countFailure(String kind, String step, String detail) {
+        failures.computeIfAbsent(kind + " at " + step, k -> new AtomicInteger()).incrementAndGet();
+        lastFailure = kind + " at " + step + ": " + detail;
+    }
 
     private ChromeCdp(Process process, Path profile, WebSocket ws) {
         this.process = process;
@@ -134,20 +161,19 @@ final class ChromeCdp implements AutoCloseable {
                     Thread.sleep(200L * attempt);
                 }
             }
+            long t0 = System.nanoTime();
             step = "attach";
             call("Page.enable", obj(), session, deadline);
             step = "navigate";
+            // Chrome tells us when the page has loaded (images included); asking it again and again
+            // would take CPU away from the page itself on a slow host.
+            CompletableFuture<JsonNode> loaded = new CompletableFuture<>();
+            loadWaiters.put(session, loaded);
             JsonNode nav = call("Page.navigate", obj().put("url", fileUrl), session, deadline);
             if (nav.hasNonNull("errorText")) throw new IllegalStateException("navigate: " + nav.get("errorText").asText());
             step = "load";
-            // Wait for the load event (images included), then for web fonts.
-            while (true) {
-                JsonNode r = call("Runtime.evaluate", obj().put("expression", "document.readyState").put("returnByValue", true), session, deadline);
-                // Until the navigation commits, the old about:blank page also says "complete".
-                JsonNode v = r.path("result").path("value");
-                if ("complete".equals(v.asText()) && isFileDoc(session, deadline)) break;
-                Thread.sleep(150);
-            }
+            await(loaded, "Page.loadEventFired", deadline);
+            long tLoad = System.nanoTime();
             step = "fonts";
             call("Runtime.evaluate", obj().put("expression", "document.fonts.ready.then(() => true)")
                     .put("awaitPromise", true).put("returnByValue", true), session, deadline);
@@ -160,11 +186,16 @@ final class ChromeCdp implements AutoCloseable {
                     .put("generateDocumentOutline", false)
                     .put("marginTop", 0).put("marginBottom", 0).put("marginLeft", 0).put("marginRight", 0), session, deadline);
             Files.write(out.toPath(), Base64.getDecoder().decode(pdf.path("data").asText()));
+            long tEnd = System.nanoTime();
+            okPrints.incrementAndGet();
+            lastPrintTimes = "load " + (tLoad - t0) / 1_000_000 + ", fonts+print " + (tEnd - tLoad) / 1_000_000;
             return new Result(Outcome.OK, "");
         } catch (MemoryStop m) {
+            countFailure("memory", step, m.getMessage());
             close();
             return new Result(Outcome.MEMORY_STOP, m.getMessage());
         } catch (TimeoutException t) {
+            countFailure("timeout", step, t.getMessage());
             close();
             return new Result(Outcome.TIMEOUT, "at " + step + ": " + t.getMessage());
         } catch (InterruptedException ie) {
@@ -172,48 +203,57 @@ final class ChromeCdp implements AutoCloseable {
             close();
             return new Result(Outcome.ERROR, "interrupted");
         } catch (Exception e) {
+            countFailure("error", step, e.getClass().getSimpleName() + ": " + e.getMessage());
             close(); // a half-broken Chrome is restarted on the next print
             return new Result(Outcome.ERROR, "at " + step + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {
             lastUsedMs = System.currentTimeMillis();
             active.decrementAndGet();
+            for (var it = loadWaiters.entrySet().iterator(); it.hasNext(); ) {
+                if (it.next().getValue().isDone()) it.remove();
+            }
             if (targetId != null && isAlive()) {
                 try { send("Target.closeTarget", obj().put("targetId", targetId), null); } catch (Exception ignored) {}
             }
         }
     }
 
-    private boolean isFileDoc(String session, long deadline) throws Exception {
-        JsonNode r = call("Runtime.evaluate", obj().put("expression", "location.protocol").put("returnByValue", true), session, deadline);
-        return "file:".equals(r.path("result").path("value").asText());
-    }
-
     private static final class MemoryStop extends Exception {
         MemoryStop(String msg) { super(msg); }
     }
 
-    /** Sends a command and waits for its answer, checking memory every half second. */
+    /** Sends a command and waits for its answer. */
     private JsonNode call(String method, ObjectNode params, String session, long deadline) throws Exception {
-        if (!"Page.printToPDF".equals(method)) deadline = Math.min(deadline, System.nanoTime() + STEP_TIMEOUT_NS);
-        CompletableFuture<JsonNode> f = send(method, params, session);
+        if (QUICK_STEPS.contains(method)) deadline = Math.min(deadline, System.nanoTime() + STEP_TIMEOUT_NS);
+        JsonNode msg = await(send(method, params, session), method, deadline);
+        if (msg.has("error")) throw new IllegalStateException(method + ": " + msg.get("error"));
+        return msg.path("result");
+    }
+
+    /**
+     * Waits for a DevTools answer or event. Every half second the container's memory is checked
+     * (two small files); Chrome's own memory (a heavier read) only every few seconds, for the report.
+     */
+    private JsonNode await(CompletableFuture<JsonNode> f, String what, long deadline) throws Exception {
+        int ticks = 0;
+        long chrome = 0;
         while (true) {
             if (!isAlive()) throw new IllegalStateException("Chrome stopped");
             try {
-                JsonNode msg = f.get(500, TimeUnit.MILLISECONDS);
-                if (msg.has("error")) throw new IllegalStateException(method + ": " + msg.get("error"));
-                return msg.path("result");
+                return f.get(500, TimeUnit.MILLISECONDS);
             } catch (TimeoutException ignored) {
                 // still waiting
             }
             long[] ul = MemoryGuard.usedAndLimit();
             if (ul != null) {
-                long chrome = MemoryGuard.treeRssBytes(process.toHandle());
+                if (ticks++ % 10 == 0) chrome = MemoryGuard.treeRssBytes(process.toHandle());
                 MemoryGuard.recordSample(ul[0], chrome);
                 if (ul[0] > ul[1] - MemoryGuard.safetyMarginBytes(ul[1])) {
+                    chrome = MemoryGuard.treeRssBytes(process.toHandle());
                     throw new MemoryStop("stopped at " + (ul[0] >> 20) + "/" + (ul[1] >> 20) + " MB, Chrome " + (chrome >> 20) + " MB");
                 }
             }
-            if (System.nanoTime() > deadline) throw new TimeoutException(method + " took too long");
+            if (System.nanoTime() > deadline) throw new TimeoutException(what + " took too long");
         }
     }
 
@@ -236,6 +276,9 @@ final class ChromeCdp implements AutoCloseable {
             if (msg.has("id")) {
                 CompletableFuture<JsonNode> f = pending.remove(msg.get("id").asInt());
                 if (f != null) f.complete(msg);
+            } else if ("Page.loadEventFired".equals(msg.path("method").asText()) && msg.has("sessionId")) {
+                CompletableFuture<JsonNode> f = loadWaiters.get(msg.get("sessionId").asText());
+                if (f != null) f.complete(msg);
             }
         } catch (Exception ignored) {}
     }
@@ -244,6 +287,7 @@ final class ChromeCdp implements AutoCloseable {
         dead = true;
         pending.values().forEach(f -> f.completeExceptionally(new IllegalStateException("DevTools connection closed")));
         pending.clear();
+        loadWaiters.values().forEach(f -> f.completeExceptionally(new IllegalStateException("DevTools connection closed")));
     }
 
     private static ObjectNode obj() {

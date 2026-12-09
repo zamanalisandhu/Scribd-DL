@@ -306,6 +306,8 @@ public class HeadlessBrowserService {
                 // on a small host going over the limit restarts the whole server, so only Chrome is stopped
                 // and the caller prints this part again in smaller pieces.
                 boolean finished = false;
+                int ticks = 0;
+                long chrome = 0;
                 boolean memoryStop = false;
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
                 try {
@@ -314,7 +316,7 @@ public class HeadlessBrowserService {
                         if (System.nanoTime() > deadline) break;
                         long[] ul = MemoryGuard.usedAndLimit();
                         if (ul != null) {
-                            long chrome = MemoryGuard.treeRssBytes(process.toHandle());
+                            if (ticks++ % 10 == 0) chrome = MemoryGuard.treeRssBytes(process.toHandle()); // heavier read: every few seconds
                             MemoryGuard.recordSample(ul[0], chrome);
                             if (ul[0] > ul[1] - MemoryGuard.safetyMarginBytes(ul[1])) {
                                 memoryStop = true;
