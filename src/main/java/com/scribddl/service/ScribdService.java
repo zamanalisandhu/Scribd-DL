@@ -74,8 +74,8 @@ public class ScribdService {
     private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
     private volatile String lastBuildTimings = "none";
 
-    @org.springframework.beans.factory.annotation.Value("${scribd.compress-images:false}")
-    private boolean compressImages = false;
+    @org.springframework.beans.factory.annotation.Value("${scribd.compress-images:true}")
+    private boolean compressImages = true;
 
     /** A file build running in the background (started by /api/build). */
     private final Map<String, CompletableFuture<DownloadResult>> buildJobs = new ConcurrentHashMap<>();
@@ -508,6 +508,15 @@ public class ScribdService {
                         : "Waiting in line: " + ahead + (ahead == 1 ? " download" : " downloads") + " ahead of you..."),
                 () -> {
                     File built = buildDocument(targetUrl, fmt, cookieStr, info);
+                    if ("pdf".equals(fmt) && compressImages && built.length() > 2_000_000) {
+                        // Chrome stores page pictures losslessly; shrink them (no visible change). Runs after
+                        // all Chrome work for this file, in its own short-lived process (see ImageCompressor).
+                        updateProgress(docId, "rendering", pages, pages, 97, "Optimizing file size...");
+                        long tCmp = System.nanoTime();
+                        String r = com.scribddl.util.ImageCompressor.compressInChildProcess(built, 96, 300);
+                        log.info("Picture compression for doc {}: {}", docId, r);
+                        recordTiming(docId, "compress", tCmp);
+                    }
                     if (brandingService.isEnabled()) {
                         updateProgress(docId, "rendering", pages, pages, 98, "Finalizing file...");
                         long tBrand = System.nanoTime();
@@ -713,12 +722,6 @@ public class ScribdService {
                     final int endP = Math.min(pageCount, (c + 1) * chunkSize);
                     chunkFutures.add(renderPool.submit(() -> {
                         File f = renderChunkResilient(session, docInfo, effectiveCookie, docId, startP, endP);
-                        if (f != null && compressImages) {
-                            // Page pictures are stored losslessly by Chrome; shrink them (no visible change).
-                            long tCmp = System.nanoTime();
-                            com.scribddl.util.ImageCompressor.compress(f);
-                            recordTiming(docId, "p" + startP + "-" + endP + " compress", tCmp);
-                        }
                         int pages = pagesDone.addAndGet(endP - startP + 1);
                         int pct = 15 + (int) ((chunksDone.incrementAndGet() / (double) totalChunks) * 80);
                         updateProgress(docId, "rendering", pages, pageCount, pct, "Rendering vector pages " + pages + "/" + pageCount + "...");

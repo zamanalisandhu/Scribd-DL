@@ -56,6 +56,7 @@ public class ScribdController {
         map.put("last_build_timings", scribdService.lastBuildTimings());
         map.put("memory", com.scribddl.util.MemoryGuard.report());
         map.put("persistent_chrome", scribdService.persistentChromeReport());
+        map.put("last_compression", com.scribddl.util.ImageCompressor.lastResult);
         return map;
     }
 

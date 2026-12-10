@@ -20,7 +20,9 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -50,6 +52,9 @@ public final class ImageCompressor {
     static final int GREY_TOLERANCE = 2;           // colour pictures whose channels differ by at most this are grey
 
     private ImageCompressor() {}
+
+    /** Outcome of the last compression run in a child process, for /api/health. */
+    public static volatile String lastResult = "none";
 
     /** Result of one file: bytes before and after, and how many pictures were replaced. */
     public record Result(long before, long after, int replaced) {}
@@ -185,13 +190,65 @@ public final class ImageCompressor {
         return g;
     }
 
-    /** Command-line check: java ... ImageCompressor in.pdf out.pdf */
+    /**
+     * Command line: {@code ImageCompressor file.pdf} compresses the file in place;
+     * {@code ImageCompressor in.pdf out.pdf} writes a compressed copy. Prints one "RESULT" line.
+     */
     public static void main(String[] args) throws IOException {
-        File out = new File(args[1]);
-        Files.copy(new File(args[0]).toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        File out = new File(args[args.length - 1]);
+        if (args.length > 1) Files.copy(new File(args[0]).toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
         long t = System.nanoTime();
         Result r = compress(out);
-        System.out.printf("%s: %.1f MB -> %.1f MB in %d ms%n", args[0], r.before() / 1e6, r.after() / 1e6,
-                (System.nanoTime() - t) / 1_000_000);
+        System.out.printf("RESULT %s: %.1f MB -> %.1f MB, %d pictures, %d ms%n", out.getName(), r.before() / 1e6,
+                r.after() / 1e6, r.replaced(), (System.nanoTime() - t) / 1_000_000);
+    }
+
+    /**
+     * Compresses {@code pdf} in a separate short-lived Java process. The picture code (colour
+     * conversion, JPEG encoder) keeps native memory the server would not give back, which on a
+     * 512 MB host left too little room for Chrome; a separate process returns all of it when it exits.
+     * Call it when Chrome is not running for this document. On any problem the file stays as it was.
+     */
+    public static String compressInChildProcess(File pdf, int heapMb, int timeoutSec) {
+        String r = runChild(pdf, heapMb, timeoutSec);
+        lastResult = r;
+        return r;
+    }
+
+    private static String runChild(File pdf, int heapMb, int timeoutSec) {
+        try {
+            String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            String cp = System.getProperty("java.class.path", "");
+            List<String> cmd = new ArrayList<>(List.of(javaBin, "-Xmx" + heapMb + "m", "-Xss512k", "-XX:+UseSerialGC",
+                    "-XX:TieredStopAtLevel=1", "-XX:+ExitOnOutOfMemoryError", "-Djava.awt.headless=true"));
+            if (cp.endsWith(".jar") && !cp.contains(File.pathSeparator)) {
+                // Spring Boot jar: its classes are nested, so start through the Boot launcher.
+                cmd.addAll(List.of("-cp", cp, "-Dloader.main=" + ImageCompressor.class.getName(),
+                        "org.springframework.boot.loader.launch.PropertiesLauncher"));
+            } else {
+                cmd.addAll(List.of("-cp", cp, ImageCompressor.class.getName()));
+            }
+            cmd.add(pdf.getAbsolutePath());
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String[] result = {"no result"};
+            Thread reader = new Thread(() -> {
+                try (var in = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+                    String line;
+                    while ((line = in.readLine()) != null) if (line.startsWith("RESULT")) result[0] = line;
+                } catch (IOException ignored) {
+                }
+            }, "compress-output");
+            reader.setDaemon(true);
+            reader.start();
+            if (!p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                new File(pdf.getParentFile(), pdf.getName() + ".cmp.tmp").delete();
+                return "timed out after " + timeoutSec + " s";
+            }
+            reader.join(2000);
+            return p.exitValue() == 0 ? result[0] : "exit " + p.exitValue() + ", " + result[0];
+        } catch (Exception e) {
+            return "not run: " + e.getMessage();
+        }
     }
 }
