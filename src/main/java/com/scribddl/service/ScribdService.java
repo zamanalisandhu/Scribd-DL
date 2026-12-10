@@ -74,8 +74,8 @@ public class ScribdService {
     private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
     private volatile String lastBuildTimings = "none";
 
-    @org.springframework.beans.factory.annotation.Value("${scribd.compress-images:true}")
-    private boolean compressImages = true;
+    @org.springframework.beans.factory.annotation.Value("${scribd.compress-images:false}")
+    private boolean compressImages = false;
 
     /** A file build running in the background (started by /api/build). */
     private final Map<String, CompletableFuture<DownloadResult>> buildJobs = new ConcurrentHashMap<>();
