@@ -508,7 +508,7 @@ public class ScribdService {
                         : "Waiting in line: " + ahead + (ahead == 1 ? " download" : " downloads") + " ahead of you..."),
                 () -> {
                     File built = buildDocument(targetUrl, fmt, cookieStr, info);
-                    if ("pdf".equals(fmt) && compressImages && built.length() > 2_000_000) {
+                    if ("pdf".equals(fmt) && compressImages && !cached && built.length() > 2_000_000) {
                         // Chrome stores page pictures losslessly; shrink them (no visible change). Runs after
                         // all Chrome work for this file, in its own short-lived process (see ImageCompressor).
                         updateProgress(docId, "rendering", pages, pages, 97, "Optimizing file size...");
