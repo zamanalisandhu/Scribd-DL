@@ -74,6 +74,9 @@ public class ScribdService {
     private final Map<String, String> buildTimings = new java.util.LinkedHashMap<>();
     private volatile String lastBuildTimings = "none";
 
+    @org.springframework.beans.factory.annotation.Value("${scribd.compress-images:true}")
+    private boolean compressImages = true;
+
     /** A file build running in the background (started by /api/build). */
     private final Map<String, CompletableFuture<DownloadResult>> buildJobs = new ConcurrentHashMap<>();
     private final ExecutorService buildJobExecutor = Executors.newCachedThreadPool(r -> {
@@ -710,6 +713,12 @@ public class ScribdService {
                     final int endP = Math.min(pageCount, (c + 1) * chunkSize);
                     chunkFutures.add(renderPool.submit(() -> {
                         File f = renderChunkResilient(session, docInfo, effectiveCookie, docId, startP, endP);
+                        if (f != null && compressImages) {
+                            // Page pictures are stored losslessly by Chrome; shrink them (no visible change).
+                            long tCmp = System.nanoTime();
+                            com.scribddl.util.ImageCompressor.compress(f);
+                            recordTiming(docId, "p" + startP + "-" + endP + " compress", tCmp);
+                        }
                         int pages = pagesDone.addAndGet(endP - startP + 1);
                         int pct = 15 + (int) ((chunksDone.incrementAndGet() / (double) totalChunks) * 80);
                         updateProgress(docId, "rendering", pages, pageCount, pct, "Rendering vector pages " + pages + "/" + pageCount + "...");
