@@ -15,7 +15,7 @@ services:
       - key: BRAND_URL
         sync: false
       - key: BRAND_NAME
-        value: ScribdDL
+        value: ScribeDownloader
       # Free disk is small and temporary: keep generated files for a few hours only
       - key: CACHE_TTL_HOURS
         value: "6"

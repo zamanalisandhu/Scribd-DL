@@ -12,9 +12,9 @@ class TextLossCheckTest {
 
     @Test
     void brandingBadgeIsNotCountedAsPageText() {
-        assertFalse(ScribdService.hasOwnText("Downloaded from ScribdDL\n", "ScribdDL"));
-        assertFalse(ScribdService.hasOwnText("ScribdDL FREE DOWNLOADER", "ScribdDL"));
-        assertTrue(ScribdService.hasOwnText("PROPOSAL USAHA MAKANAN\nTAHUN PELAJARAN 2023\nDownloaded from ScribdDL", "ScribdDL"));
+        assertFalse(ScribdService.hasOwnText("Downloaded from ScribeDownloader\n", "ScribeDownloader"));
+        assertFalse(ScribdService.hasOwnText("ScribeDownloader FREE DOWNLOADER", "ScribeDownloader"));
+        assertTrue(ScribdService.hasOwnText("PROPOSAL USAHA MAKANAN\nTAHUN PELAJARAN 2023\nDownloaded from ScribeDownloader", "ScribeDownloader"));
     }
 
     @Test

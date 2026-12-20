@@ -45,7 +45,7 @@ The API listens on `http://localhost:8080`. On Windows, `run.bat` does the same.
 | `RENDER_PARALLELISM` | auto | Chrome processes per download (auto from memory and CPUs) |
 | `RENDER_CHUNK_PAGES` | auto | Pages per Chrome render |
 | `CACHE_TTL_HOURS` | `24` | Generated files are deleted after this long |
-| `BRAND_ENABLED` / `BRAND_NAME` / `BRAND_TAGLINE` / `BRAND_URL` | on / ScribdDL / Free Downloader / none | Branding added to downloaded files |
+| `BRAND_ENABLED` / `BRAND_NAME` / `BRAND_TAGLINE` / `BRAND_URL` | on / ScribeDownloader / Free Online Tool / none | Branding added to downloaded files |
 | `SCRIBD_COOKIE` | none | Optional Scribd session cookie |
 | `DIAG_ENABLED` | `false` | Turns on `/api/diag` |
 
