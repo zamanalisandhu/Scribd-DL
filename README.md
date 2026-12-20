@@ -47,6 +47,7 @@ The API listens on `http://localhost:8080`. On Windows, `run.bat` does the same.
 | `CACHE_TTL_HOURS` | `24` | Generated files are deleted after this long |
 | `BRAND_ENABLED` / `BRAND_NAME` / `BRAND_TAGLINE` / `BRAND_URL` | on / ScribeDownloader / Free Online Tool / https://dcribddl.vercel.app | Branding added to downloaded files |
 | `SCRIBD_COOKIE` | none | Optional Scribd session cookie |
+| `BLOCKED_DOCS` | none | Documents blocked after a copyright notice: IDs or Scribd links, separated by commas or spaces. They get `DOC_BLOCKED` (HTTP 451). |
 | `DIAG_ENABLED` | `false` | Turns on `/api/diag` |
 
 ## Deploy

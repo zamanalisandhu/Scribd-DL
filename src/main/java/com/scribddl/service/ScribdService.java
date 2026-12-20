@@ -56,6 +56,27 @@ public class ScribdService {
     /** Marker the frontend looks for: the document has more pages than this server can turn into a PDF. */
     public static final String TOO_LARGE_FOR_PDF = "TOO_LARGE_FOR_PDF";
 
+    /** Marker the frontend looks for: the document was blocked after a rights holder's request. */
+    public static final String DOC_BLOCKED = "DOC_BLOCKED";
+
+    /** Documents this service refuses to open (BLOCKED_DOCS): IDs or Scribd links, separated by commas or spaces. */
+    private volatile Set<String> blockedDocs = Set.of();
+
+    @Value("${scribd.blocked-docs:}")
+    void setBlockedDocs(String list) {
+        Set<String> ids = new HashSet<>();
+        for (String entry : list.split("[,;\\s]+")) {
+            String id = entry.matches("\\d+") ? entry : extractDocId(entry);
+            if (id != null) ids.add(id);
+            else if (!entry.isBlank()) log.warn("BLOCKED_DOCS entry is not a document ID or link: {}", entry);
+        }
+        blockedDocs = Set.copyOf(ids);
+    }
+
+    private void requireNotBlocked(String docId) {
+        if (blockedDocs.contains(docId)) throw new IllegalStateException(DOC_BLOCKED + ": this document is blocked");
+    }
+
     /** Most pages built as PDF; 0 = pick from machine memory, -1 = no limit. TXT and DOCX are never limited. */
     @Value("${scribd.pdf.max-pages:0}")
     private int configuredPdfMaxPages;
@@ -98,6 +119,7 @@ public class ScribdService {
         String docId = extractDocId(targetUrl);
         if (docId == null) throw new IllegalArgumentException("Invalid Scribd document URL");
         String fmt = format.trim().toLowerCase();
+        if (blockedDocs.contains(docId)) return new BuildState("failed", DOC_BLOCKED + ": this document is blocked", 451);
         String key = docId + "_" + fmt;
         CompletableFuture<DownloadResult> job = buildJobs.get(key);
         if (job != null) {
@@ -241,6 +263,7 @@ public class ScribdService {
         if (docId == null) {
             throw new IllegalArgumentException("Invalid Scribd document URL format");
         }
+        requireNotBlocked(docId);
 
         if ((cookieStr == null || cookieStr.isBlank()) && metaCache.containsKey(docId)) {
             return metaCache.get(docId);

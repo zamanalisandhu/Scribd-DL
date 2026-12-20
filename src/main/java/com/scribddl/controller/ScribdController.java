@@ -189,6 +189,9 @@ public class ScribdController {
                     .body(DownloadQueue.SERVER_BUSY + ": " + e.getMessage());
         } catch (Exception e) {
             String msg = String.valueOf(e.getMessage());
+            if (msg.startsWith(ScribdService.DOC_BLOCKED)) {
+                return ResponseEntity.status(HttpStatus.UNAVAILABLE_FOR_LEGAL_REASONS).body(msg);
+            }
             if (msg.startsWith(ScribdService.TOO_LARGE_FOR_PDF)) {
                 return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(msg);
             }
