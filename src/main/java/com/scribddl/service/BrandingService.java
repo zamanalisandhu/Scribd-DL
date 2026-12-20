@@ -64,7 +64,8 @@ public class BrandingService {
     public BrandingService(@Value("${scribd.brand.enabled:true}") boolean enabled,
                            @Value("${scribd.brand.name:ScribeDownloader}") String name,
                            @Value("${scribd.brand.tagline:Free Online Tool}") String tagline,
-                           @Value("${scribd.brand.url:}") String url) {
+                           @Value("#{'${scribd.brand.url:}'.isBlank() ? '${scribd.brand.default-url:}' : '${scribd.brand.url:}'}")
+                           String url) {
         this.enabled = enabled;
         this.name = name.trim();
         this.tagline = tagline.trim();

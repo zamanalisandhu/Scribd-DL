@@ -7,6 +7,8 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -36,6 +38,24 @@ class BrandingServiceTest {
             assertTrue(text.contains("Downloaded from ScribeDownloader"), text);
             assertEquals("ScribeDownloader - Free Online Tool", doc.getDocumentInformation().getCreator());
         }
+    }
+
+    @Test
+    void emptyBrandUrlFallsBackToTheSite(@TempDir Path dir) throws Exception {
+        assertTrue(brandedText(dir.resolve("empty.txt"), "").contains("https://dcribddl.vercel.app"));
+        String own = brandedText(dir.resolve("own.txt"), "https://example.com");
+        assertTrue(own.contains("https://example.com"));
+        assertFalse(own.contains("dcribddl"));
+    }
+
+    private static String brandedText(Path txt, String brandUrl) throws Exception {
+        Files.writeString(txt, "hello");
+        new ApplicationContextRunner()
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("BRAND_URL=" + brandUrl)
+                .withUserConfiguration(BrandingService.class)
+                .run(ctx -> ctx.getBean(BrandingService.class).apply(txt.toFile(), "txt", "Sample"));
+        return Files.readString(txt);
     }
 
     @Test
