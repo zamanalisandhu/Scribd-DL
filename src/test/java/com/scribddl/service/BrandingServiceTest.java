@@ -38,6 +38,7 @@ class BrandingServiceTest {
             assertTrue(text.contains("Downloaded from ScribeDownloader"), text);
             assertFalse(text.contains("vercel.app"), "the address is a link, not printed text: " + text);
             assertEquals(1, doc.getPage(0).getAnnotations().size());
+            assertTrue(doc.getPage(0).getAnnotations().get(0).getRectangle().getWidth() > 120, "the whole badge is clickable");
             assertEquals(3, doc.getPage(1).getAnnotations().size());
             assertEquals("ScribeDownloader - Free Online Tool", doc.getDocumentInformation().getCreator());
         }

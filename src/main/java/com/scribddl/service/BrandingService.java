@@ -163,7 +163,7 @@ public class BrandingService {
         }
     }
 
-    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeDownloader (the name is the link). */
+    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeDownloader (the whole badge is the link). */
     private void addPageBadge(PDDocument doc, PDPage page, PDFont bold, PDFont regular) throws IOException {
         PDRectangle box = page.getCropBox();
         float f = Math.max(0.6f, Math.min(2.5f, Math.min(box.getWidth(), box.getHeight()) / 612f));
@@ -174,9 +174,7 @@ public class BrandingService {
         float height = logoSize + 2 * 3f * f;
         String s1 = "Downloaded from ";
         String s2 = name;
-        float s1W = width(regular, s1, fontSize);
-        float s2W = width(bold, s2, fontSize);
-        float textW = s1W + s2W;
+        float textW = width(regular, s1, fontSize) + width(bold, s2, fontSize);
         float badgeW = pad + logoSize + 4f * f + textW + pad + 2f * f;
 
         float margin = 8f * f;
@@ -210,7 +208,7 @@ public class BrandingService {
             cs.showText(s2);
             cs.endText();
         }
-        addLink(page, new PDRectangle(x + pad + logoSize + 4f * f + s1W, y, s2W, height));
+        addLink(page, new PDRectangle(x, y, badgeW, height));
     }
 
     /** Extra last page: big logo, name, tagline, thank-you line; the name links to the site. */
