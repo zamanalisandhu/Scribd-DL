@@ -163,7 +163,7 @@ public class BrandingService {
         }
     }
 
-    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeDownloader · host (clickable). */
+    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeDownloader (the name is the link). */
     private void addPageBadge(PDDocument doc, PDPage page, PDFont bold, PDFont regular) throws IOException {
         PDRectangle box = page.getCropBox();
         float f = Math.max(0.6f, Math.min(2.5f, Math.min(box.getWidth(), box.getHeight()) / 612f));
@@ -174,9 +174,9 @@ public class BrandingService {
         float height = logoSize + 2 * 3f * f;
         String s1 = "Downloaded from ";
         String s2 = name;
-        // Plain ASCII separator: Helvetica's middle dot has no Unicode mapping and copied out as U+FFFD.
-        String s3 = hasUrl() ? "  |  " + host : "";
-        float textW = width(regular, s1, fontSize) + width(bold, s2, fontSize) + width(regular, s3, fontSize);
+        float s1W = width(regular, s1, fontSize);
+        float s2W = width(bold, s2, fontSize);
+        float textW = s1W + s2W;
         float badgeW = pad + logoSize + 4f * f + textW + pad + 2f * f;
 
         float margin = 8f * f;
@@ -208,15 +208,12 @@ public class BrandingService {
             cs.setFont(bold, fontSize);
             cs.setNonStrokingColor(BRAND_BLUE);
             cs.showText(s2);
-            cs.setFont(regular, fontSize);
-            cs.setNonStrokingColor(TEXT_MUTED);
-            cs.showText(s3);
             cs.endText();
         }
-        addLink(page, new PDRectangle(x, y, badgeW, height));
+        addLink(page, new PDRectangle(x + pad + logoSize + 4f * f + s1W, y, s2W, height));
     }
 
-    /** Extra last page: big logo, name, tagline, thank-you line and clickable site link. */
+    /** Extra last page: big logo, name, tagline, thank-you line; the name links to the site. */
     private void addEndPage(PDDocument doc, PDRectangle size, PDFont bold, PDFont regular) throws IOException {
         PDPage page = new PDPage(size);
         doc.addPage(page);
@@ -282,8 +279,8 @@ public class BrandingService {
             centered(cs, regular, bodySize, TEXT_MUTED, "Find more free books & documents at", cx, moreY);
 
             float urlY = moreY - 3.5f * u - urlSize;
-            float urlW = width(bold, host, urlSize);
-            centered(cs, bold, urlSize, BRAND_BLUE, host, cx, urlY);
+            float urlW = width(bold, name, urlSize);
+            centered(cs, bold, urlSize, BRAND_BLUE, name, cx, urlY);
             cs.setStrokingColor(BRAND_BLUE);
             cs.setLineWidth(0.18f * u);
             cs.moveTo(cx - urlW / 2f, urlY - 0.6f * u);
@@ -291,6 +288,7 @@ public class BrandingService {
             cs.stroke();
             addLink(page, new PDRectangle(cx - urlW / 2f - u, urlY - 1.5f * u, urlW + 2 * u, urlSize + 2.5f * u));
             addLink(page, new PDRectangle(cx - logo / 2f, logoY, logo, logo));
+            addLink(page, new PDRectangle(cx - nameW / 2f, nameY - 1.5f * u, nameW, nameSize + 1.5f * u));
             }
 
             centered(cs, regular, 1.8f * u, TEXT_MUTED,

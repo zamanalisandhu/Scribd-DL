@@ -36,6 +36,9 @@ class BrandingServiceTest {
             assertEquals(2, doc.getNumberOfPages());
             String text = new PDFTextStripper().getText(doc);
             assertTrue(text.contains("Downloaded from ScribeDownloader"), text);
+            assertFalse(text.contains("vercel.app"), "the address is a link, not printed text: " + text);
+            assertEquals(1, doc.getPage(0).getAnnotations().size());
+            assertEquals(3, doc.getPage(1).getAnnotations().size());
             assertEquals("ScribeDownloader - Free Online Tool", doc.getDocumentInformation().getCreator());
         }
     }
