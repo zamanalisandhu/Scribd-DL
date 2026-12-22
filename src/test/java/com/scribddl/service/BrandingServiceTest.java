@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BrandingServiceTest {
 
     private final BrandingService branding =
-            new BrandingService(true, "ScribeSaver", "Free Online Tool", "https://dcribddl.vercel.app");
+            new BrandingService(true, "ScribeSaver", "Free Online Tool", "https://scribesaver.com");
 
     @Test
     void pdfGetsBadgeAndEndPageOnce(@TempDir Path dir) throws Exception {
@@ -38,7 +38,7 @@ class BrandingServiceTest {
             assertEquals(2, doc.getNumberOfPages());
             String text = new PDFTextStripper().getText(doc);
             assertTrue(text.contains("Downloaded from ScribeSaver"), text);
-            assertFalse(text.contains("vercel.app"), "the address is a link, not printed text: " + text);
+            assertFalse(text.contains("scribesaver.com"), "the address is a link, not printed text: " + text);
             assertEquals(1, doc.getPage(0).getAnnotations().size());
             PDRectangle link = doc.getPage(0).getAnnotations().get(0).getRectangle();
             PDFTextStripperByArea area = new PDFTextStripperByArea();
@@ -53,10 +53,10 @@ class BrandingServiceTest {
 
     @Test
     void emptyBrandUrlFallsBackToTheSite(@TempDir Path dir) throws Exception {
-        assertTrue(brandedText(dir.resolve("empty.txt"), "").contains("https://dcribddl.vercel.app"));
+        assertTrue(brandedText(dir.resolve("empty.txt"), "").contains("https://scribesaver.com"));
         String own = brandedText(dir.resolve("own.txt"), "https://example.com");
         assertTrue(own.contains("https://example.com"));
-        assertFalse(own.contains("dcribddl"));
+        assertFalse(own.contains("scribesaver.com"));
     }
 
     private static String brandedText(Path txt, String brandUrl) throws Exception {
