@@ -5,11 +5,13 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.text.PDFTextStripperByArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import java.awt.geom.Rectangle2D;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BrandingServiceTest {
 
     private final BrandingService branding =
-            new BrandingService(true, "ScribeDownloader", "Free Online Tool", "https://dcribddl.vercel.app");
+            new BrandingService(true, "ScribeSaver", "Free Online Tool", "https://dcribddl.vercel.app");
 
     @Test
     void pdfGetsBadgeAndEndPageOnce(@TempDir Path dir) throws Exception {
@@ -35,12 +37,17 @@ class BrandingServiceTest {
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             assertEquals(2, doc.getNumberOfPages());
             String text = new PDFTextStripper().getText(doc);
-            assertTrue(text.contains("Downloaded from ScribeDownloader"), text);
+            assertTrue(text.contains("Downloaded from ScribeSaver"), text);
             assertFalse(text.contains("vercel.app"), "the address is a link, not printed text: " + text);
             assertEquals(1, doc.getPage(0).getAnnotations().size());
-            assertTrue(doc.getPage(0).getAnnotations().get(0).getRectangle().getWidth() > 120, "the whole badge is clickable");
+            PDRectangle link = doc.getPage(0).getAnnotations().get(0).getRectangle();
+            PDFTextStripperByArea area = new PDFTextStripperByArea();
+            area.addRegion("link", new Rectangle2D.Float(link.getLowerLeftX(),
+                    PDRectangle.A4.getHeight() - link.getUpperRightY(), link.getWidth(), link.getHeight()));
+            area.extractRegions(doc.getPage(0));
+            assertEquals("Downloaded from ScribeSaver", area.getTextForRegion("link").strip(), "the whole badge is clickable");
             assertEquals(3, doc.getPage(1).getAnnotations().size());
-            assertEquals("ScribeDownloader - Free Online Tool", doc.getDocumentInformation().getCreator());
+            assertEquals("ScribeSaver - Free Online Tool", doc.getDocumentInformation().getCreator());
         }
     }
 
@@ -67,7 +74,7 @@ class BrandingServiceTest {
         Path txt = dir.resolve("a.txt");
         Files.writeString(txt, "hello");
         branding.apply(txt.toFile(), "txt", "Sample");
-        assertTrue(Files.readString(txt).contains("Downloaded from ScribeDownloader"));
-        assertEquals("Book - ScribeDownloader.pdf", branding.brandedFileName("Book", "pdf"));
+        assertTrue(Files.readString(txt).contains("Downloaded from ScribeSaver"));
+        assertEquals("Book - ScribeSaver.pdf", branding.brandedFileName("Book", "pdf"));
     }
 }

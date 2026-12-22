@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>PDF: a small logo + "Downloaded from ..." badge with a clickable link in the corner of every page,
  *       a branded last page, and Creator/Producer/Subject metadata.</li>
  *   <li>TXT / DOC: a branded header and footer line.</li>
- *   <li>File name: "Title - ScribeDownloader.pdf".</li>
+ *   <li>File name: "Title - ScribeSaver.pdf".</li>
  * </ul>
  * Branding is idempotent (already-branded files are detected and skipped), so cached files can be passed
  * through it on every request.
@@ -62,7 +62,7 @@ public class BrandingService {
     private final ConcurrentHashMap<String, Object> fileLocks = new ConcurrentHashMap<>();
 
     public BrandingService(@Value("${scribd.brand.enabled:true}") boolean enabled,
-                           @Value("${scribd.brand.name:ScribeDownloader}") String name,
+                           @Value("${scribd.brand.name:ScribeSaver}") String name,
                            @Value("${scribd.brand.tagline:Free Online Tool}") String tagline,
                            @Value("#{'${scribd.brand.url:}'.isBlank() ? '${scribd.brand.default-url:}' : '${scribd.brand.url:}'}")
                            String url) {
@@ -92,7 +92,7 @@ public class BrandingService {
         return enabled;
     }
 
-    /** "My_Book" + "pdf" becomes "My_Book - ScribeDownloader.pdf". */
+    /** "My_Book" + "pdf" becomes "My_Book - ScribeSaver.pdf". */
     public String brandedFileName(String baseName, String format) {
         String base = (baseName == null || baseName.isBlank()) ? "Document" : baseName;
         return enabled ? base + " - " + name + "." + format : base + "." + format;
@@ -163,7 +163,7 @@ public class BrandingService {
         }
     }
 
-    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeDownloader (the whole badge is the link). */
+    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeSaver (the whole badge is the link). */
     private void addPageBadge(PDDocument doc, PDPage page, PDFont bold, PDFont regular) throws IOException {
         PDRectangle box = page.getCropBox();
         float f = Math.max(0.6f, Math.min(2.5f, Math.min(box.getWidth(), box.getHeight()) / 612f));
@@ -235,8 +235,8 @@ public class BrandingService {
 
             drawLogo(cs, cx - logo / 2f, logoY, logo);
 
-            // "Scribe" + "Downloader" with the second word in brand blue, like the site header
-            int split = name.endsWith("Downloader") ? name.length() - "Downloader".length() : name.length();
+            // "Scribe" + "Saver" with the second word in brand blue, like the site header
+            int split = name.endsWith("Saver") ? name.length() - "Saver".length() : name.length();
             String head = name.substring(0, split);
             String tail = name.substring(split);
             float nameW = width(bold, head, nameSize) + width(bold, tail, nameSize);
