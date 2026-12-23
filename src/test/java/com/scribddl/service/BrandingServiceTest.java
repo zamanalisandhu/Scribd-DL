@@ -37,15 +37,15 @@ class BrandingServiceTest {
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             assertEquals(2, doc.getNumberOfPages());
             String text = new PDFTextStripper().getText(doc);
-            assertTrue(text.contains("Downloaded from ScribeSaver"), text);
-            assertFalse(text.contains("scribesaver.com"), "the address is a link, not printed text: " + text);
+            assertTrue(text.contains("Downloaded from ScribeSaver.com"), text);
+            assertTrue(text.contains("documents at") && text.split("ScribeSaver\\.com", -1).length == 3, "badge and last page: " + text);
             assertEquals(1, doc.getPage(0).getAnnotations().size());
             PDRectangle link = doc.getPage(0).getAnnotations().get(0).getRectangle();
             PDFTextStripperByArea area = new PDFTextStripperByArea();
             area.addRegion("link", new Rectangle2D.Float(link.getLowerLeftX(),
                     PDRectangle.A4.getHeight() - link.getUpperRightY(), link.getWidth(), link.getHeight()));
             area.extractRegions(doc.getPage(0));
-            assertEquals("Downloaded from ScribeSaver", area.getTextForRegion("link").strip(), "the whole badge is clickable");
+            assertEquals("Downloaded from ScribeSaver.com", area.getTextForRegion("link").strip(), "the whole badge is clickable");
             assertEquals(3, doc.getPage(1).getAnnotations().size());
             assertEquals("ScribeSaver - Free Online Tool", doc.getDocumentInformation().getCreator());
         }

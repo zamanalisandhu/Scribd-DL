@@ -78,6 +78,14 @@ public class BrandingService {
         return !url.isEmpty();
     }
 
+    /**
+     * What a reader sees in a PDF: the site address in the brand's own spelling ("ScribeSaver.com"), so
+     * printed pages and screenshots still lead to the site. Plain name when the address does not match it.
+     */
+    private String printedName() {
+        return host.regionMatches(true, 0, name + ".", 0, name.length() + 1) ? name + host.substring(name.length()) : name;
+    }
+
     /** sep + url when a site address is configured, otherwise empty. */
     private String urlSuffix(String sep) {
         return hasUrl() ? sep + url : "";
@@ -163,7 +171,7 @@ public class BrandingService {
         }
     }
 
-    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeSaver (the whole badge is the link). */
+    /** Small rounded badge in the bottom-right corner: [logo] Downloaded from ScribeSaver.com (the whole badge is the link). */
     private void addPageBadge(PDDocument doc, PDPage page, PDFont bold, PDFont regular) throws IOException {
         PDRectangle box = page.getCropBox();
         float f = Math.max(0.6f, Math.min(2.5f, Math.min(box.getWidth(), box.getHeight()) / 612f));
@@ -173,7 +181,7 @@ public class BrandingService {
         float logoSize = 10f * f;
         float height = logoSize + 2 * 3f * f;
         String s1 = "Downloaded from ";
-        String s2 = name;
+        String s2 = printedName();
         float textW = width(regular, s1, fontSize) + width(bold, s2, fontSize);
         float badgeW = pad + logoSize + 4f * f + textW + pad + 2f * f;
 
@@ -277,8 +285,9 @@ public class BrandingService {
             centered(cs, regular, bodySize, TEXT_MUTED, "Find more free books & documents at", cx, moreY);
 
             float urlY = moreY - 3.5f * u - urlSize;
-            float urlW = width(bold, name, urlSize);
-            centered(cs, bold, urlSize, BRAND_BLUE, name, cx, urlY);
+            String address = printedName();
+            float urlW = width(bold, address, urlSize);
+            centered(cs, bold, urlSize, BRAND_BLUE, address, cx, urlY);
             cs.setStrokingColor(BRAND_BLUE);
             cs.setLineWidth(0.18f * u);
             cs.moveTo(cx - urlW / 2f, urlY - 0.6f * u);
